@@ -56,7 +56,7 @@ jobs:
       # From a fork, whose token can't write alerts, they're annotations on
       # the pull request instead, and any finding fails the run.
       - name: zizmor
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           # Pinned like the actions, so a new zizmor release can't fail a pull
           # request with audits it adds; raise it by hand.
