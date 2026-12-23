@@ -79,3 +79,13 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
+      # The integration tests run mocha inside the oldest supported VS Code,
+      # and mocha 12 can't load on its Node 18 (ERR_REQUIRE_ESM).
+      # @vscode/test-cli brings its own mocha: 12 from 0.0.16. Raise both by
+      # hand together with engines.vscode.
+      - dependency-name: "mocha"
+        versions:
+          - ">=12.0.0"
+      - dependency-name: "@vscode/test-cli"
+        versions:
+          - ">=0.0.16"
