@@ -56,7 +56,7 @@ repos:
   # ---------------------------------------------------------------------------
   # markdownlint-cli2 finds .markdownlint.jsonc by itself.
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: 916ad0aaa108c64d294101002066f530ea170b10  # frozen: v0.23.3
+    rev: d4df4cec471ce155946474590d7b95920f623ccb  # frozen: v0.24.2
     hooks:
       - id: markdownlint-cli2
         name: Markdownlint
