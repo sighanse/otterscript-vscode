@@ -633,6 +633,10 @@
     "@vscode/vsce-sign": true
   },
   "overrides": {
+    "glob@^13.0.0": "^14.0.9",
+    "test-exclude": {
+      "glob": "^14.0.9"
+    },
     "mocha": {
       "diff": "^8.0.4",
       "serialize-javascript": "^7.1.2"
