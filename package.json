@@ -20,7 +20,7 @@
   "qna": "https://github.com/sighanse/otterscript-vscode/discussions",
   "markdown": "github",
   "license": "MIT",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.85.0"
@@ -35,23 +35,23 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@stylistic/eslint-plugin": "^5.10.0",
+    "@stylistic/eslint-plugin": "^6.1.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^18.19.130",
     "@types/vscode": "1.85.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/test-web": "^0.0.81",
-    "@vscode/vsce": "^4.1.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
-    "eslint": "^10.14.0",
-    "eslint-plugin-jsdoc": "^65.4.3",
-    "eslint-plugin-n": "^18.5.0",
-    "fast-check": "^4.10.2",
-    "globals": "^17.14.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsdoc": "^65.8.3",
+    "eslint-plugin-n": "^18.6.0",
+    "fast-check": "^4.11.0",
+    "globals": "^17.15.0",
     "jsonc-parser": "^3.3.1",
     "mocha": "^11.8.0",
-    "ovsx": "^1.3.0",
+    "ovsx": "^1.5.0",
     "typescript": "6.0.3"
   },
   "categories": [
@@ -117,12 +117,12 @@
         "otterscript.signatureHelp.enable": {
           "type": "boolean",
           "default": true,
-          "description": "Enable signature help for functions and operations"
+          "description": "Enable signature help for functions, operations and module calls"
         },
         "otterscript.hover.enable": {
           "type": "boolean",
           "default": true,
-          "description": "Enable hover information for functions and operations"
+          "description": "Enable hover documentation"
         },
         "otterscript.codeLens.enable": {
           "type": "boolean",
@@ -226,6 +226,17 @@
                 "hint"
               ],
               "markdownDescription": "A `module` whose name another module in the same file already has."
+            },
+            "unused-variable": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "A variable the file assigns but never reads (a faded hint). Not checked in a file that reads variables by name, runs other code that can read them, or calls a module declared elsewhere."
             },
             "duplicate-map-key": {
               "type": "string",
@@ -425,6 +436,17 @@
               ],
               "markdownDescription": "A `<% %>` tag inside an unclosed OtterScript expression."
             },
+            "template-json-syntax": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "A text template whose literal output starts as JSON (a webhook body) but isn't valid JSON: a missing or extra comma, an unquoted property name, single quotes, a string across lines, a backslash that isn't an escape. Only the first problem is shown, and none right after a `<% %>` tag."
+            },
             "adaptivecard-missing-version": {
               "type": "string",
               "enum": [
@@ -595,6 +617,7 @@
     "bundle": "node scripts/build.js",
     "build": "node scripts/build.js --dev",
     "check:bundle": "node scripts/build.js --check",
+    "check:vsix": "node scripts/check-vsix.js",
     "pretest:integration": "npm run build",
     "test:integration": "vscode-test",
     "pretest:web": "node scripts/build.js --dev --web-tests",
@@ -610,6 +633,10 @@
     "@vscode/vsce-sign": true
   },
   "overrides": {
+    "glob@^13.0.0": "^14.0.9",
+    "test-exclude": {
+      "glob": "^14.0.9"
+    },
     "mocha": {
       "diff": "^8.0.4",
       "serialize-javascript": "^7.1.2"

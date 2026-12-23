@@ -8,8 +8,8 @@
 # Run the pre-push checks by hand with: pre-commit run --hook-stage pre-push
 #
 # Each hook is pinned to a commit (`rev: <sha>  # frozen: <tag>`), like the
-# workflows' actions, so a moved tag can't change what runs. Update them all
-# with: pre-commit autoupdate --freeze
+# workflows' actions, so a moved tag can't change what runs. Dependabot updates
+# them (.github/dependabot.yml); by hand: pre-commit autoupdate --freeze
 # -----------------------------------------------------------------------------
 
 # `pre-push` as a stage name needs pre-commit 3.2+.
@@ -56,7 +56,7 @@ repos:
   # ---------------------------------------------------------------------------
   # markdownlint-cli2 finds .markdownlint.jsonc by itself.
   - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: 916ad0aaa108c64d294101002066f530ea170b10  # frozen: v0.23.3
+    rev: d4df4cec471ce155946474590d7b95920f623ccb  # frozen: v0.24.2
     hooks:
       - id: markdownlint-cli2
         name: Markdownlint
