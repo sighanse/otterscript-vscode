@@ -198,11 +198,17 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    (`## [0.7.0] - 2026-10-05`). That section becomes the GitHub release's
    notes; `npm run check` fails until the version has one.
 2. Merge to `main` through a pull request.
-3. Run the **Publish Extension** workflow on `main`. After approval in the
-   `release` environment it checks and packages the extension once, checks
-   the package (`npm run check:vsix`), publishes it to the Visual Studio Marketplace and Open VSX, then tags the
-   commit `v<version>` and creates a GitHub release with the package attached
-   and the version's CHANGELOG section as its notes.
+3. Run the **Publish Extension** workflow on `main`, first with **Dry run**
+   ticked if the workflow or the stores' setup changed: that does everything
+   except attesting, publishing, tagging and releasing, and with Entra ID set
+   up (below) also checks that the sign-in may publish. A dry run on another
+   branch only builds and checks the package.
+
+   The workflow checks and packages the extension once and checks the package
+   (`npm run check:vsix`). After approval in the `release` environment, a
+   second job publishes that package to the Visual Studio Marketplace and
+   Open VSX, then tags the commit `v<version>` and creates a GitHub release
+   with the package attached and the version's CHANGELOG section as its notes.
    A run that failed half-way can be run again: versions already published
    are skipped.
 
@@ -211,8 +217,8 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    the workflow skips the Marketplace with a warning, so upload the package
    from the GitHub release to the Marketplace yourself.
    To let the workflow publish there, sign it in with Microsoft Entra ID
-   (no stored secret; the Marketplace's personal access tokens stop working
-   on 2026-12-01):
+   (no stored secret; the Marketplace's personal access tokens stopped
+   working on 2026-12-01):
    1. In Microsoft Entra ID, register an app and add a federated credential:
       GitHub Actions, this repository, entity type *Environment*, `release`.
    2. Add the app to the `sighanse` publisher on the
