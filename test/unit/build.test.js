@@ -2,11 +2,14 @@
 /**
  * @fileoverview Unit tests for scripts/build.js: the check that a bundle
  * holds only src/ and loads only `vscode`, so it runs in the browser too, and
- * that the settings tied to the oldest supported VS Code agree.
+ * that the settings tied to the oldest supported VS Code, and the two pinned
+ * zizmor versions, agree.
  */
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 
 const { BUNDLES, EXTENSION_HOST_NODE, checkMetafile } = require("../../scripts/build.js");
 const pkg = require("../../package.json");
@@ -67,5 +70,27 @@ describe("the oldest supported VS Code", () => {
 
   it("sets the desktop bundle's target", () => {
     assert.equal(BUNDLES.desktop.target, `node${EXTENSION_HOST_NODE}`);
+  });
+});
+
+// Dependabot raises the pre-commit hook but can't see the workflow's
+// `version`, so CI would go on checking with an older zizmor than the hook.
+describe("the zizmor version", () => {
+  /**
+   * The version `pattern` captures in a file of the repository.
+   *
+   * @param {string} file
+   * @param {RegExp} pattern
+   * @returns {string | undefined}
+   */
+  function pinnedVersion(file, pattern) {
+    return pattern.exec(readFileSync(join(__dirname, "../..", file), "utf8"))?.[1];
+  }
+
+  it("is the same in the Actionlint workflow and the pre-commit hook", () => {
+    const workflow = pinnedVersion(".github/workflows/actionlint.yml", /zizmor-action@[^]*?^\s+version: v([\d.]+)$/m);
+    const hook = pinnedVersion(".pre-commit-config.yaml", /zizmor-pre-commit\s+rev: \w+\s+# frozen: v([\d.]+)$/m);
+    assert.ok(workflow, "no zizmor version found in actionlint.yml");
+    assert.equal(workflow, hook);
   });
 });
