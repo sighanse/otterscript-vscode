@@ -31,6 +31,14 @@ for server web-01
     }
 }
 
+# Operation names in any casing, and the extension's name before one
+log-information "Deployment started.";
+InedoCore::Exec
+(
+    FileName: az.exe,
+    Arguments: login
+);
+
 # Names of resources and feeds aren't operation namespaces
 ProGet::Install-Package
 (

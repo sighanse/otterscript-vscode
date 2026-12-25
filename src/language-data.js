@@ -102,7 +102,7 @@
  *   `output`: the operation sets it -- written `Name => $variable`.
  */
 
-const { NAMESPACES } = require("./namespaces");
+const { NAMESPACES, hasPrefix } = require("./namespaces");
 
 // ============================================================
 // OPERATION DOCS
@@ -4257,22 +4257,26 @@ const operationVariants = Object.freeze(Object.fromEntries(
   Object.entries(reference.operationVariants).map(([name, forms]) => [name, forms.map(withOutputSyntax)])
 ));
 
+/** The operationDocs keys by lower-cased name: OtterScript ignores their casing. */
+const operationKeys = new Map(Object.keys(mergedOperationDocs).map((key) => [key.toLowerCase(), key]));
+
 /**
- * Every operation documented as `name`: the operationDocs entry, then its
- * variants. Empty for an unknown name.
+ * Every operation documented as `name`, in any casing (`log-information`):
+ * the operationDocs entry, then its variants. Empty for an unknown name.
  *
  * @param {string} name
  * @returns {DocEntry[]}
  */
 function operationForms(name) {
-  if (!Object.hasOwn(mergedOperationDocs, name)) return [];
-  return [mergedOperationDocs[name], ...(Object.hasOwn(operationVariants, name) ? operationVariants[name] : [])];
+  const key = operationKeys.get(name.toLowerCase());
+  if (key === undefined) return [];
+  return [mergedOperationDocs[key], ...(Object.hasOwn(operationVariants, key) ? operationVariants[key] : [])];
 }
 
 /**
  * The docs entry for operation `name` as it's called: with a namespace,
- * that namespace's form (`DotNet::Build`; `Core` names a built-in, whose
- * namespace is null) -- none when no form has it (`Kubernetes::Copy-Files`
+ * that namespace's form (`DotNet::Build`; `Core` or `InedoCore` names a
+ * built-in, whose namespace is null) -- none when no form has it (`Kubernetes::Copy-Files`
  * is some other extension's operation) -- else the operationDocs entry.
  *
  * @param {string} name
@@ -4282,8 +4286,7 @@ function operationForms(name) {
 function lookupOperation(name, namespace) {
   const forms = operationForms(name);
   if (!namespace) return forms[0];
-  const wanted = namespace.toLowerCase();
-  return forms.find((doc) => (doc.namespace ?? "Core").toLowerCase() === wanted);
+  return forms.find((doc) => hasPrefix(doc, namespace));
 }
 
 /**

@@ -376,8 +376,8 @@ describe("updateDiagnostics — assignment in condition", () => {
   it("flags a single '=' in an if", () => {
     const [d] = only("if $x = 5 { }", "assignment-in-condition");
     assert.ok(d);
-    assert.match(d.message, /Did you mean '=='/);
-    assert.equal(d.severity, DiagnosticSeverity.Warning);
+    assert.match(d.message, /'=='/);
+    assert.equal(d.severity, DiagnosticSeverity.Hint, "Otter accepts it, and Inedo's documentation uses it");
   });
 
   it("does not flag '==' in an if", () => {
@@ -639,11 +639,28 @@ describe("updateDiagnostics — unknown namespace", () => {
     }
   });
 
-  it("knows BuildMaster's own namespaces, but not an extension's name (InedoCore::)", () => {
+  it("knows BuildMaster's own namespaces", () => {
     for (const source of ["DB::Backup-Database;", "Packages::Attach-Package;", "System::Backup-Application;"]) {
       assert.deepEqual(namespaceIssues(source), [], source);
     }
-    assert.equal(namespaceIssues("InedoCore::Sleep 5;").length, 1);
+  });
+
+  it("accepts InedoCore:: before an operation without a namespace, as Core::", () => {
+    for (const source of ["InedoCore::Exec testcommand;", "inedocore::Sleep 5;", "InedoCore::Send-Email(To: a, Subject: b);"]) {
+      assert.deepEqual(namespaceIssues(source), [], source);
+      assert.deepEqual(only(source, "unknown-operation"), [], source);
+    }
+    assert.equal(only("InedoCore::Bogus-Op;", "unknown-operation").length, 1);
+    assert.equal(only('InedoCore::Copy-Files(From: "a");', "missing-required-argument").length, only('Core::Copy-Files(From: "a");', "missing-required-argument").length);
+  });
+
+  it("knows an operation in any casing, and checks its arguments", () => {
+    for (const source of ["log-information test;", "LOG-DEBUG x;", "Core::log-warning x;", "dotnet::build x;"]) {
+      assert.deepEqual(only(source, "unknown-operation"), [], source);
+    }
+    assert.equal(only("log-informaton test;", "unknown-operation").length, 1);
+    const [d] = only('copy-files(\n  From: "a"\n);', "missing-required-argument");
+    assert.equal(d.message, "'copy-files' is missing its required argument 'To'.");
   });
 
   it("checks operations only under namespaces whose operations are documented", () => {
@@ -1340,7 +1357,7 @@ describe("updateDiagnostics — statements out of place", () => {
   it("misplaced-global: a global declaration after another statement, or in a block", () => {
     assert.deepEqual(where("##AH:UseTextMode\nglobal $a = 1;\nglobal @b = @(1);\nset $x = 1;\nglobal $c = 2;", "misplaced-global"), ["4:0-6"]);
     assert.deepEqual(where("{\n  global $c = 2;\n}", "misplaced-global"), ["1:2-8"]);
-    assert.equal(only("warn;\nglobal $c = 2;", "misplaced-global")[0].severity, DiagnosticSeverity.Warning);
+    assert.equal(only("warn;\nglobal $c = 2;", "misplaced-global")[0].severity, DiagnosticSeverity.Error, "Otter rejects the script");
   });
 
   it("misplaced-global: leaves set global, a module declared before it, strings and comments alone", () => {
@@ -1430,6 +1447,7 @@ describe("updateDiagnostics — unused variables", () => {
       "Apply-Template(Asset: report, OutputVariable => $out);",
       "PSCall Script;",
       "InedoCore::PSCall Script;",
+      "pscall Script;",
       'OSExec(Text: "Log-Information `$x;");',
       "Exec(FileName: a.exe, ImportVariables: true);",
     ]) {

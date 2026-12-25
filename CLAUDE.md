@@ -77,17 +77,21 @@ for the Web (vscode.dev, github.dev).
 
 ## OtterScript facts the code relies on
 
-- Variable, module and argument names are compared case-insensitively.
+- Variable, module, argument and operation names are compared
+  case-insensitively (`log-information`).
 - A namespace is the `[ScriptNamespace]` an Inedo extension declares
   (`src/namespaces.js`); `null` means a built-in, optionally written
-  `Core::Name`. `InedoCore::` is not a namespace; BuildMaster's own `DB`,
-  `Packages` and `System` are.
+  `Core::Name`. `InedoCore::` is an extension's name, not a namespace, but Otter
+  accepts it the same way (`hasPrefix`). BuildMaster's own `DB`, `Packages` and
+  `System` are namespaces.
 - Same-named operations of different namespaces (`DotNet::Build`,
   `DevEnv::Build`) are separate entries: look them up with
   `lookupOperation(name, namespace)`.
 - The escape character is the backtick, so `"C:\Temp\"` is a whole string. A
   backslash escapes a quote only in a template's literal text, which is often
   JSON (`closesProseString`). An apostrophe after a letter is text, in code too.
+- Tested in Otter: a `global` declaration after another statement is a script
+  error, and `=` in an `if` condition is accepted.
 - An operation's output argument is written `Name => $variable`.
 - Quick fixes: a fix is preferred (so **Fix All** applies it) only when it
   isn't a guess, such as when only the casing differs.

@@ -6,10 +6,17 @@
 
 - Checks of module calls, against the module's declaration in the same file or another one in the workspace, each with a quick fix: a missing argument for a parameter without a default (`missing-required-argument`, a warning), an argument the module doesn't declare (`unknown-argument`, a warning), and a module name that looks like a typo of a declared one (`unknown-module`, a hint)
 - **Create module** in the lightbulb on a `call` of a module that no file in the workspace declares: declares it above the call, with the call's arguments as its parameters
-- Checks of statements that Inedo's OtterScript specification allows only in some places: a `global` declaration after another statement (`misplaced-global`), a `with lock` block inside another one (`nested-lock`), both of which end the run with an error, and `break` or `continue` outside a loop (`break-outside-loop`)
+- Checks of statements that Inedo's OtterScript specification allows only in some places: a `global` declaration after another statement (`misplaced-global`, an error, as Otter rejects the script), a `with lock` block inside another one (`nested-lock`), which ends the run with an error, and `break` or `continue` outside a loop (`break-outside-loop`)
 - Format Document and Format Selection: correct a script's indentation, and nothing else. Lines inside a string stay as they are, arguments aligned by hand stay aligned, and text templates (`<% %>`) and scripts whose brackets don't match are left alone. If you have `editor.formatOnSave` on, scripts are now formatted on save; `otterscript.formatting.enable` turns formatting off
 
+### Changed
+
+- `assignment-in-condition` is a hint instead of a warning: Otter accepts `=` in a condition, and Inedo's own examples have it
+
 ### Fixed
+
+- Operation names are recognized in any casing, as in OtterScript: `log-information` is no longer reported as unknown, and gets hover, signature help and argument checks
+- `InedoCore::` before an operation, such as `InedoCore::Exec`, is no longer reported as an unknown namespace
 
 - A string that ends in a backslash, such as `"C:\Temp\"`, is a whole string: OtterScript's escape character is the backtick. Before, it could give a false `unbalanced-symbol` error and hide mistakes in the lines after it
 - An apostrophe in unquoted text, such as `Arguments: it's fine`, no longer starts a string

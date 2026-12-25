@@ -25,6 +25,7 @@ const {
   operationDocs,
   operationForms,
 } = require("../language-data");
+const { hasPrefix } = require("../namespaces");
 const {
   ARGUMENT_NAME_REGEX,
   blankBracedVariables,
@@ -266,9 +267,9 @@ function createUnknownFunctionFix(document, diagnostic, product) {
  */
 function createUnknownOperationFix(document, diagnostic, product) {
   const name = document.getText(diagnostic.range);
-  const namespace = namespaceBefore(document.lineAt(diagnostic.range.start.line).text, diagnostic.range.start.character)?.toLowerCase();
+  const namespace = namespaceBefore(document.lineAt(diagnostic.range.start.line).text, diagnostic.range.start.character);
   const candidates = Object.keys(operationDocs).filter((key) => operationForms(key).some((doc) =>
-    isAvailableIn(doc, product) && (!namespace || (doc.namespace ?? "Core").toLowerCase() === namespace)));
+    isAvailableIn(doc, product) && (!namespace || hasPrefix(doc, namespace))));
   const suggestion = closestMatch(name, candidates);
   return suggestion && suggestion !== name ? createRenameFix(document, diagnostic, suggestion) : null;
 }

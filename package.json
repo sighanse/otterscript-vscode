@@ -197,7 +197,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "`=` used in a condition where `==` was probably meant."
+              "markdownDescription": "`=` used in a condition, where `==` is clearer (a hint)."
             },
             "invalid-operator": {
               "type": "string",
@@ -263,7 +263,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "`global $x = 1;` after another statement or inside a block. OtterScript ends the run with an error that `try` doesn't catch."
+              "markdownDescription": "`global $x = 1;` after another statement or inside a block. It is a script error: the script doesn't run."
             },
             "nested-lock": {
               "type": "string",

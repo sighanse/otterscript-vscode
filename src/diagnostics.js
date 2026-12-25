@@ -27,10 +27,12 @@ const {
   isDocumentedName,
   NAMESPACES,
   keywordDocs,
+  lookupOperation,
   operationArguments,
   operationDocs,
   operationVariants,
 } = require("./language-data");
+const { isBuiltInPrefix } = require("./namespaces");
 const {
   ARGUMENT_NAME_REGEX,
   createCodeScanState,
@@ -62,15 +64,22 @@ const { callsOtherModules, createModuleLookup, getVariableIndex, listModuleNames
 const FUNCTION_KINDS = Object.freeze({ "$": "scalar", "@": "vector", "%": "map" });
 
 /** Namespaces, lower-cased: Inedo resolves them case-insensitively. */
-const KNOWN_NAMESPACES = new Set([...NAMESPACES].map((n) => n.toLowerCase()));
+const LOWER_NAMESPACES = new Set([...NAMESPACES].map((n) => n.toLowerCase()));
+
 /**
- * The namespaces whose operations are documented (`core` for the built-ins),
- * lower-cased. A dashed name behind any other known namespace
+ * @param {string} prefix - What stands before an operation's `::`
+ * @returns {boolean} Whether it's a namespace, or names the built-ins
+ */
+const isKnownPrefix = (prefix) => isBuiltInPrefix(prefix) || LOWER_NAMESPACES.has(prefix.toLowerCase());
+
+/**
+ * The namespaces whose operations are documented, lower-cased; the
+ * built-ins, which have none, are too. A dashed name behind any other known namespace
  * (`Kubernetes::Ensure-Thing`) isn't flagged as an unknown operation: its
  * extension's operations simply aren't documented.
  */
 const DOCUMENTED_OPERATION_NAMESPACES = new Set([...Object.values(operationDocs), ...Object.values(operationVariants).flat()]
-  .map((doc) => (doc.namespace ?? "Core").toLowerCase()));
+  .flatMap((doc) => doc.namespace?.toLowerCase() ?? []));
 
 // ============================================================
 // DIAGNOSTIC CHECKS
@@ -641,7 +650,7 @@ function findOperationArgumentDiagnosticsFromMasked(document, maskedText, text =
   const operations = [];
   for (const match of maskedText.matchAll(OPERATION_CALL_REGEX)) {
     const [, namespace, name] = match;
-    if (!lookupOwn(operationDocs, name)) continue;
+    if (!lookupOperation(name)) continue;
     // A module call, also one in another raft (`call Jira::Create-Issue`,
     // where `Jira::` names the raft): `call` comes before the whole match.
     const callStart = /** @type {number} */ (match.index);
@@ -985,9 +994,11 @@ function applyDiagnosticRules(issues, rules) {
 
 /**
  * Statements that Inedo's specification allows only in some places:
- * - `misplaced-global`: `global $x = 1;` after another statement or in a
- *   block, an error that ends the run and that no `try` catches
- * - `nested-lock`: a `with lock` inside another one, the same kind of error
+ * - `misplaced-global`, an error: `global $x = 1;` after another statement
+ *   or in a block, which Otter rejects ('"global" keywords are only valid at
+ *   the beginning of a script')
+ * - `nested-lock`: a `with lock` inside another one, an error that ends the
+ *   run and that no `try` catches
  * - `break-outside-loop`: `break;` or `continue;` with no `foreach` around
  *   it, which only logs a warning
  *
@@ -1008,9 +1019,10 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
    * @param {string} word - What to mark, from `start`
    * @param {string} message
    * @param {string} code
+   * @param {vscode.DiagnosticSeverity} [severity]
    */
-  const report = (start, word, message, code) => {
-    issues.push(offsetDiagnostic(document, start, start + word.length, message, vscode.DiagnosticSeverity.Warning, code));
+  const report = (start, word, message, code, severity = vscode.DiagnosticSeverity.Warning) => {
+    issues.push(offsetDiagnostic(document, start, start + word.length, message, severity, code));
   };
 
   /** Each `with lock` block's `{`, with its `lock` directive. */
@@ -1039,8 +1051,8 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
     if (word === "global" && /^global\s+[$@%_]/.test(trimmed)) {
       if (hasStatement || outer.length > 0) {
         report(wordStart, word,
-          "A global declaration must come before every other statement: here it ends the run with an error. Move it to the top, or use 'set global'.",
-          "misplaced-global");
+          "A global declaration must come before every other statement: here it's a script error, and the script doesn't run. Move it to the top, or use 'set global'.",
+          "misplaced-global", vscode.DiagnosticSeverity.Error);
       }
     } else if ((trimmed || symbol === "{") && word !== "module" && !context.inModule) {
       hasStatement = true;
@@ -1482,9 +1494,9 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
       // unknown-namespace check below already flags the real problem -- don't
       // also report the operation name as unknown.
       const qualifier = namespaceBefore(line, index);
-      if (qualifier && !KNOWN_NAMESPACES.has(qualifier.toLowerCase())) continue;
+      if (qualifier && !isKnownPrefix(qualifier)) continue;
       // A known namespace whose operations aren't documented: nothing to compare against.
-      if (qualifier && !DOCUMENTED_OPERATION_NAMESPACES.has(qualifier.toLowerCase())) continue;
+      if (qualifier && !isBuiltInPrefix(qualifier) && !DOCUMENTED_OPERATION_NAMESPACES.has(qualifier.toLowerCase())) continue;
 
       // Looked up from the index, not by a regex over the text before it,
       // which made a long line quadratic (see isStatementStart).
@@ -1494,7 +1506,7 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
       if (
         name.includes("-") &&
         !lookupOwn(keywordDocs, name) &&
-        !lookupOwn(operationDocs, name)
+        !lookupOperation(name)
       ) {
         const start = match.index;
         issues.push(lineDiagnostic(
@@ -1516,7 +1528,7 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
     // it follows a raft's.
     for (const match of line.matchAll(NAMESPACE_QUALIFIER_REGEX)) {
       const token = match[2];
-      if (KNOWN_NAMESPACES.has(token.toLowerCase())) continue;
+      if (isKnownPrefix(token)) continue;
 
       const tokenStart = match.index + match[1].length;
       if (!isStatementStart(line, tokenStart)) continue;
@@ -1535,7 +1547,8 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
     // ------------------------------------------------------------
     const conditionEnd = findIfConditionEnd(line);
     if (conditionEnd !== -1) {
-      // -- Detect assignment-like '=' in conditions (likely intended as '==').
+      // -- Suggest '==' for '=' in conditions: only a hint, as Otter accepts it
+      // and Inedo's own examples have it (`if $ListCount(@Servers) = 0`).
       // `line` is already a length-preserving masked version of the source line.
       // Only the condition is checked: a body on the same line
       // (`if $x { set $y = 1; }`) has real assignments.
@@ -1551,8 +1564,8 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
 
         issues.push(lineDiagnostic(
           lineIndex, j, j + 1,
-          "Possible assignment in condition. Did you mean '=='?",
-          vscode.DiagnosticSeverity.Warning,
+          "'=' in a condition: write '==' to make clear that it compares.",
+          vscode.DiagnosticSeverity.Hint,
           "assignment-in-condition"
         ));
       }

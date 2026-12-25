@@ -92,10 +92,10 @@ when no folder is open).
 | --- | --- |
 | `unbalanced-symbol` | Unclosed or unexpected `{` `}`, `(` `)` or `[` `]` |
 | `missing-dollar` | A variable in a condition without its `$` |
-| `assignment-in-condition` | `=` in a condition where `==` was probably meant |
+| `assignment-in-condition` | `=` in a condition, where `==` is clearer (a hint) |
 | `invalid-operator` | `&` or `\|` where `&&` or `\|\|` is required |
 | `incorrect-for-usage` | `for` used as a loop (use `foreach`) |
-| `misplaced-global` | `global $x = 1;` after another statement or in a block, which ends the run with an error |
+| `misplaced-global` | `global $x = 1;` after another statement or in a block, which is a script error |
 | `nested-lock` | `with lock` inside another `with lock` block, which ends the run with an error |
 | `break-outside-loop` | `break` or `continue` with no `foreach` around it |
 | `duplicate-map-key` | The same key twice in a `%(...)` map |
