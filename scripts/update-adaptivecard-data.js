@@ -25,6 +25,7 @@ const { parseArgs } = require("node:util");
 
 const { compareNames } = require("./compare-names");
 const { get, latestCommit } = require("./download");
+const { runMain, updateGeneratedFile } = require("./generated-file");
 
 /** The newest published schema (the adaptivecards.microsoft.com one stops at 1.5). */
 const SCHEMA_REPO = "microsoft/AdaptiveCards";
@@ -373,33 +374,13 @@ async function main() {
   // Only now: a download the generator can't handle leaves the old snapshot.
   if (values.fetch) fs.writeFileSync(SCHEMA_PATH, JSON.stringify(schema, null, 2) + "\n");
 
-  if (values.check) {
-    const current = fs.existsSync(OUTPUT_PATH) ? fs.readFileSync(OUTPUT_PATH, "utf8").replace(/\r\n/g, "\n") : "";
-    if (current !== output) {
-      console.error(
-        "src/adaptivecard-data.js is out of date with scripts/adaptive-card-schema.json or the\n" +
-        "Teams additions in scripts/update-adaptivecard-data.js.\n" +
-        "Run: node scripts/update-adaptivecard-data.js"
-      );
-      return 1;
-    }
-    console.log("src/adaptivecard-data.js is up to date.");
-    return 0;
-  }
-
-  fs.writeFileSync(OUTPUT_PATH, output);
-  console.log(`Wrote ${path.relative(process.cwd(), OUTPUT_PATH)}`);
-  return 0;
+  return updateGeneratedFile(OUTPUT_PATH, output, {
+    check: values.check,
+    sources: "scripts/adaptive-card-schema.json or the\nTeams additions in scripts/update-adaptivecard-data.js",
+    command: "node scripts/update-adaptivecard-data.js",
+  });
 }
 
-if (require.main === module) {
-  main().then(
-    (code) => { process.exitCode = code; },
-    (err) => {
-      console.error(err instanceof Error ? err.message : err);
-      process.exitCode = 1;
-    }
-  );
-}
+if (require.main === module) runMain(main);
 
 module.exports = { buildData, fetchSchema, render };

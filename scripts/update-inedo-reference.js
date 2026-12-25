@@ -34,6 +34,7 @@ const { parseArgs } = require("node:util");
 
 const { compareNames } = require("./compare-names");
 const { FETCH_TIMEOUT_MS, get, latestCommit } = require("./download");
+const { runMain, updateGeneratedFile } = require("./generated-file");
 const { readZip } = require("./zip");
 const { NAMESPACES } = require("../src/namespaces");
 
@@ -337,6 +338,167 @@ function entryPages(pages, products) {
 }
 
 /**
+ * An entry's products, in PRODUCTS' order.
+ *
+ * @param {RefEntry[]} pages
+ * @returns {string[]}
+ */
+const productsOf = (pages) => PRODUCTS.filter((product) => pages.some((page) => page.products.includes(product)));
+
+/**
+ * @param {string[]} products
+ * @returns {string} Their letters, as a compact entry's `p`
+ */
+const productLetters = (products) =>
+  Object.entries(PRODUCT_LETTERS).filter(([, product]) => products.includes(product)).map(([letter]) => letter).join("");
+
+/**
+ * The forms of an entry's other pages that differ from its own signature,
+ * each with the products it's for.
+ *
+ * @param {RefEntry[]} pages - The entry's other pages
+ * @param {(page: RefEntry) => string} form - The signature a page gives
+ * @param {string} signature - The entry's own
+ * @returns {[string, string][]}
+ */
+const differingForms = (pages, form, signature) => pages
+  .map((page) => /** @type {[string, string]} */ ([page.products.join(" and "), form(page)]))
+  .filter(([, other]) => other !== signature);
+
+/**
+ * @param {RefEntry} page
+ * @returns {string} An operation's signature, without its namespace
+ */
+const operationForm = (page) => oneLine(page.usage.replace(/^\w+::/, ""));
+
+/**
+ * @param {RefEntry} page
+ * @returns {string} A function's signature, without its sigil
+ */
+const functionForm = (page) => oneLine(page.usage).replace(/^[$@%]/, "");
+
+/**
+ * One operation of one namespace, as a docs entry and in compact form (whose
+ * namespace {@link addOperation} adds).
+ *
+ * @param {string | null} namespace
+ * @param {RefEntry[]} pages - Its pages, the main product's first
+ * @returns {{ doc: ReferenceDoc, entry: CompactEntry }}
+ */
+function operationEntry(namespace, pages) {
+  const [{ name, description }, ...rest] = pages;
+  const products = productsOf(pages);
+  const params = operationParams(pages);
+  const { docUrls, u } = entryPages(pages, products);
+  const signature = operationForm(pages[0]);
+  const overloads = differingForms(rest, operationForm, signature);
+  return {
+    doc: {
+      namespace,
+      name,
+      signature,
+      ...(overloads.length ? { overloads: overloads.map(([product, s]) => ({ product, signature: s })) } : {}),
+      snippet: operationSnippet(name, signature, params),
+      description,
+      documentation: referenceDocumentation(null, products),
+      products,
+      params: params.map(operationParam),
+      docUrls,
+    },
+    entry: {
+      p: productLetters(products),
+      d: description,
+      ...compactParams(params),
+      ...(signature !== operationSignature(name, params) ? { s: signature } : {}),
+      ...(overloads.length ? { o: overloads } : {}),
+      u,
+    },
+  };
+}
+
+/**
+ * Adds the operations of one name. Same-named operations in different
+ * namespaces are different ones (`DevEnv::Build` / `DotNet::Build`): the
+ * first namespace's is the entry, the others' are its variants, stored as
+ * `Namespace::Name`.
+ *
+ * @param {Reference} reference - Added to
+ * @param {RefEntry[]} pages - Every page of that name, the main product's first
+ * @param {ReadonlySet<string>} declared - NAMESPACES, lower-cased
+ * @returns {void}
+ */
+function addOperation({ tables, compact }, pages, declared) {
+  const { name } = pages[0];
+  /** @type {Map<string | null, RefEntry[]>} */
+  const byNamespace = new Map();
+  for (const page of pages) {
+    const namespace = operationNamespace(name, page.usage, declared);
+    byNamespace.set(namespace, [...(byNamespace.get(namespace) ?? []), page]);
+  }
+  [...byNamespace].forEach(([namespace, namespacePages], i) => {
+    const { doc, entry } = operationEntry(namespace, namespacePages);
+    if (i === 0) {
+      tables.operationDocs[name] = doc;
+      compact.operations[name] = { ...(namespace ? { n: namespace } : {}), ...entry };
+    } else {
+      (tables.operationVariants[name] ??= []).push(doc);
+      compact.operations[`${namespace ?? "Core"}::${name}`] = entry;
+    }
+  });
+}
+
+/**
+ * Adds a function: one entry for every product, other products' differing
+ * forms as overloads. One without a sigil goes into all three tables.
+ *
+ * @param {Reference} reference - Added to
+ * @param {RefEntry[]} pages - Its pages, the main product's first
+ * @returns {void}
+ */
+function addFunction({ tables, compact }, pages) {
+  const [primary, ...rest] = pages;
+  const products = productsOf(pages);
+  const sigil = /^[$@%]/.exec(primary.name)?.[0];
+  const bare = primary.name.replace(/^[$@%]/, "");
+  const params = primary.params.map(cleanParam);
+  const { docUrls, u } = entryPages(pages, products);
+  const base = functionForm(primary);
+  const overloads = differingForms(rest, functionForm, base);
+  for (const s of sigil ? [sigil] : ["$", "@", "%"]) {
+    const signature = `${s}${base}`;
+    tables[s === "$" ? "scalarFunctionDocs" : s === "@" ? "vectorFunctionDocs" : "mapFunctionDocs"][bare] = {
+      namespace: null,
+      name: `${s}${bare}`,
+      signature,
+      ...(overloads.length ? { overloads: overloads.map(([product, f]) => ({ product, signature: `${s}${f}` })) } : {}),
+      ...(signature.includes("(") ? {} : { snippet: `\\${s}${bare}` }),
+      description: primary.description,
+      documentation: referenceDocumentation(params, products),
+      products,
+      ...(sigil ? {} : { anySigil: /** @type {const} */ (true) }),
+      docUrls,
+    };
+  }
+  compact.functions[primary.name] = {
+    p: productLetters(products),
+    d: primary.description,
+    ...compactParams(params),
+    ...(base !== functionSignature(bare, params) ? { s: base } : {}),
+    ...(overloads.length ? { o: overloads } : {}),
+    u,
+  };
+}
+
+/**
+ * The reference in both forms {@link buildReference} makes.
+ *
+ * @typedef {{
+ *   tables: ReferenceTables,
+ *   compact: { functions: Record<string, CompactEntry>, operations: Record<string, CompactEntry> }
+ * }} Reference
+ */
+
+/**
  * Builds the reference from the snapshot, twice over: `tables`, the four
  * docs tables as language-data.js uses them (keyed like the hand-written
  * ones: functions by bare name, operations by name), and `compact`, what
@@ -348,10 +510,7 @@ function entryPages(pages, products) {
  *
  * @param {Snapshot} snapshot
  * @param {ReadonlySet<string>} declared - NAMESPACES, lower-cased
- * @returns {{
- *   tables: ReferenceTables,
- *   compact: { functions: Record<string, CompactEntry>, operations: Record<string, CompactEntry> }
- * }}
+ * @returns {Reference}
  */
 function buildReference(snapshot, declared) {
   /** @type {Map<string, RefEntry[]>} */
@@ -361,111 +520,18 @@ function buildReference(snapshot, declared) {
     byName.set(key, [...(byName.get(key) ?? []), entry]);
   }
 
-  /** @type {ReferenceTables} */
-  const tables = { scalarFunctionDocs: {}, vectorFunctionDocs: {}, mapFunctionDocs: {}, operationDocs: {}, operationVariants: {} };
-  /** @type {{ functions: Record<string, CompactEntry>, operations: Record<string, CompactEntry> }} */
-  const compact = { functions: {}, operations: {} };
-  const letters = Object.entries(PRODUCT_LETTERS);
-
-  for (const [, variants] of [...byName].sort(([a], [b]) => compareNames(a, b))) {
+  /** @type {Reference} */
+  const reference = {
+    tables: { scalarFunctionDocs: {}, vectorFunctionDocs: {}, mapFunctionDocs: {}, operationDocs: {}, operationVariants: {} },
+    compact: { functions: {}, operations: {} },
+  };
+  for (const [, pages] of [...byName].sort(([a], [b]) => compareNames(a, b))) {
     // Otter first (it has most of them); other products' differing forms become overloads.
-    variants.sort((a, b) => PRODUCTS.indexOf(a.products[0]) - PRODUCTS.indexOf(b.products[0]));
-    const [primary, ...others] = variants;
-    // A function's forms without their sigil; an operation's without its namespace.
-    const form = (/** @type {RefEntry} */ v) =>
-      v.kind === "operation" ? oneLine(v.usage.replace(/^\w+::/, "")) : oneLine(v.usage).replace(/^[$@%]/, "");
-
-    if (primary.kind === "operation") {
-      // Same-named operations in different namespaces are different ones
-      // (`DevEnv::Build` / `DotNet::Build`): the first namespace's is the
-      // entry, the others' are its variants, stored as `Namespace::Name`.
-      /** @type {Map<string | null, RefEntry[]>} */
-      const byNamespace = new Map();
-      for (const v of variants) {
-        const namespace = operationNamespace(v.name, v.usage, declared);
-        byNamespace.set(namespace, [...(byNamespace.get(namespace) ?? []), v]);
-      }
-      [...byNamespace].forEach(([namespace, pages], i) => {
-        const [first, ...rest] = pages;
-        const pageProducts = PRODUCTS.filter((product) => pages.some((v) => v.products.includes(product)));
-        const params = operationParams(pages);
-        const { docUrls, u } = entryPages(pages, pageProducts);
-        const signature = form(first);
-        /** @type {[string, string][]} */
-        const pageOverloads = rest
-          .map((v) => /** @type {[string, string]} */ ([v.products.join(" and "), form(v)]))
-          .filter(([, f]) => f !== signature);
-        /** @type {ReferenceDoc} */
-        const doc = {
-          namespace,
-          name: first.name,
-          signature,
-          ...(pageOverloads.length ? { overloads: pageOverloads.map(([product, s]) => ({ product, signature: s })) } : {}),
-          snippet: operationSnippet(first.name, signature, params),
-          description: first.description,
-          documentation: referenceDocumentation(null, pageProducts),
-          products: pageProducts,
-          params: params.map(operationParam),
-          docUrls,
-        };
-        /** @type {CompactEntry} */
-        const entry = {
-          ...(namespace && i === 0 ? { n: namespace } : {}),
-          p: letters.filter(([, product]) => pageProducts.includes(product)).map(([letter]) => letter).join(""),
-          d: first.description,
-          ...compactParams(params),
-          ...(signature !== operationSignature(first.name, params) ? { s: signature } : {}),
-          ...(pageOverloads.length ? { o: pageOverloads } : {}),
-          u,
-        };
-        if (i === 0) {
-          tables.operationDocs[first.name] = doc;
-          compact.operations[first.name] = entry;
-        } else {
-          (tables.operationVariants[first.name] ??= []).push(doc);
-          compact.operations[`${namespace ?? "Core"}::${first.name}`] = entry;
-        }
-      });
-      continue;
-    }
-
-    // A function: one entry for every product, other products' differing forms as overloads.
-    const products = PRODUCTS.filter((product) => variants.some((v) => v.products.includes(product)));
-    const p = letters.filter(([, product]) => products.includes(product)).map(([letter]) => letter).join("");
-    /** @type {[string, string][]} */
-    const overloads = others
-      .map((v) => /** @type {[string, string]} */ ([v.products.join(" and "), form(v)]))
-      .filter(([, f]) => f !== form(primary));
-    const sigil = /^[$@%]/.exec(primary.name)?.[0];
-    const bare = primary.name.replace(/^[$@%]/, "");
-    const params = primary.params.map(cleanParam);
-    const { docUrls, u } = entryPages(variants, products);
-    const base = form(primary);
-    for (const s of sigil ? [sigil] : ["$", "@", "%"]) {
-      const signature = `${s}${base}`;
-      tables[s === "$" ? "scalarFunctionDocs" : s === "@" ? "vectorFunctionDocs" : "mapFunctionDocs"][bare] = {
-        namespace: null,
-        name: `${s}${bare}`,
-        signature,
-        ...(overloads.length ? { overloads: overloads.map(([product, f]) => ({ product, signature: `${s}${f}` })) } : {}),
-        ...(signature.includes("(") ? {} : { snippet: `\\${s}${bare}` }),
-        description: primary.description,
-        documentation: referenceDocumentation(params, products),
-        products,
-        ...(sigil ? {} : { anySigil: /** @type {const} */ (true) }),
-        docUrls,
-      };
-    }
-    compact.functions[sigil ? primary.name : bare] = {
-      p,
-      d: primary.description,
-      ...compactParams(params),
-      ...(base !== functionSignature(bare, params) ? { s: base } : {}),
-      ...(overloads.length ? { o: overloads } : {}),
-      u,
-    };
+    pages.sort((a, b) => PRODUCTS.indexOf(a.products[0]) - PRODUCTS.indexOf(b.products[0]));
+    if (pages[0].kind === "operation") addOperation(reference, pages, declared);
+    else addFunction(reference, pages);
   }
-  return { tables, compact };
+  return reference;
 }
 
 /**
@@ -575,33 +641,13 @@ async function main() {
   // Only now: a download the generator can't handle leaves the old snapshot.
   if (values.fetch) fs.writeFileSync(SNAPSHOT_PATH, JSON.stringify(snapshot, null, 1) + "\n");
 
-  if (values.check) {
-    const current = fs.existsSync(OUTPUT_PATH) ? fs.readFileSync(OUTPUT_PATH, "utf8").replace(/\r\n/g, "\n") : "";
-    if (current !== output) {
-      console.error(
-        "src/inedo-reference-data.js is out of date with scripts/inedo-reference.json or the\n" +
-        "namespace corrections in scripts/update-inedo-reference.js.\n" +
-        "Run: node scripts/update-inedo-reference.js"
-      );
-      return 1;
-    }
-    console.log("src/inedo-reference-data.js is up to date.");
-    return 0;
-  }
-
-  fs.writeFileSync(OUTPUT_PATH, output);
-  console.log(`Wrote ${path.relative(process.cwd(), OUTPUT_PATH)}`);
-  return 0;
+  return updateGeneratedFile(OUTPUT_PATH, output, {
+    check: values.check,
+    sources: "scripts/inedo-reference.json or the\nnamespace corrections in scripts/update-inedo-reference.js",
+    command: "node scripts/update-inedo-reference.js",
+  });
 }
 
-if (require.main === module) {
-  main().then(
-    (code) => { process.exitCode = code; },
-    (err) => {
-      console.error(err instanceof Error ? err.message : err);
-      process.exitCode = 1;
-    }
-  );
-}
+if (require.main === module) runMain(main);
 
 module.exports = { buildReference, fetchSnapshot, parsePage };
