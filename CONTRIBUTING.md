@@ -107,6 +107,8 @@ Optionally, install the [pre-commit](https://pre-commit.com) hooks once with
 runs `npm run check`. The hook tools install themselves on first use
 (actionlint is built with Go and zizmor installed with Python, which
 pre-commit downloads if they aren't installed), so the first commit is slow.
+The Pre-commit workflow runs the file checks on every pull request, for
+whoever hasn't installed the hooks.
 The hooks are pinned to commits. Dependabot opens a weekly pull request when
 they have new releases; `pre-commit autoupdate --freeze` updates them by hand.
 zizmor's version is also in `.github/workflows/actionlint.yml`, which

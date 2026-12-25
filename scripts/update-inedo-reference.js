@@ -30,13 +30,16 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const zlib = require("node:zlib");
+const { parseArgs } = require("node:util");
+
+const { compareNames } = require("./compare-names");
+const { FETCH_TIMEOUT_MS, get, latestCommit } = require("./download");
+const { readZip } = require("./zip");
+const { NAMESPACES } = require("../src/namespaces");
 
 /** The docs repository and branch the reference archives are read from. */
 const REFERENCE_REPO = "Inedo/inedo-docs";
 const REFERENCE_BRANCH = "master";
-/** How long one download may take before --fetch gives up. */
-const FETCH_TIMEOUT_MS = 60_000;
 /**
  * The fewest pages one archive may yield: each has dozens (Otter's 78
  * functions are the fewest), so fewer means the page format has changed and
@@ -102,37 +105,6 @@ const NAMESPACE_OVERRIDES = {
 // -----------------------------------------------------------------------------
 
 /**
- * The files in a zip archive (stored or deflated entries -- all the reference
- * archives use), by path.
- *
- * @param {Buffer} buffer
- * @returns {Map<string, Buffer>}
- */
-function unzip(buffer) {
-  let eocd = buffer.length - 22;
-  while (eocd >= 0 && buffer.readUInt32LE(eocd) !== 0x06054b50) eocd--;
-  if (eocd < 0) throw new Error("not a zip archive");
-  const count = buffer.readUInt16LE(eocd + 10);
-  let p = buffer.readUInt32LE(eocd + 16);
-  /** @type {Map<string, Buffer>} */
-  const files = new Map();
-  for (let i = 0; i < count; i++) {
-    const method = buffer.readUInt16LE(p + 10);
-    const compressedSize = buffer.readUInt32LE(p + 20);
-    const nameLength = buffer.readUInt16LE(p + 28);
-    const extraLength = buffer.readUInt16LE(p + 30);
-    const commentLength = buffer.readUInt16LE(p + 32);
-    const localOffset = buffer.readUInt32LE(p + 42);
-    const name = buffer.toString("utf8", p + 46, p + 46 + nameLength);
-    const dataStart = localOffset + 30 + buffer.readUInt16LE(localOffset + 26) + buffer.readUInt16LE(localOffset + 28);
-    const data = buffer.subarray(dataStart, dataStart + compressedSize);
-    if (!name.endsWith("/")) files.set(name, method === 8 ? zlib.inflateRawSync(data) : data);
-    p += 46 + nameLength + extraLength + commentLength;
-  }
-  return files;
-}
-
-/**
  * @param {string} s
  * @returns {string} `s` with the HTML entities the reference uses decoded
  */
@@ -159,6 +131,9 @@ const plainText = (html) => decodeEntities(html.replace(/<[^>]*>/g, " ")).replac
  *   description: string,
  *   params: RefParam[]
  * }} RefEntry
+ *
+ * What scripts/inedo-reference.json holds; `source` is where it came from.
+ * @typedef {{ source: string, entries: RefEntry[] }} Snapshot
  */
 
 /**
@@ -220,29 +195,13 @@ function pagePath(filePath) {
 }
 
 /**
- * A GET that fails on an error status or after {@link FETCH_TIMEOUT_MS}.
+ * Downloads the reference archives as a snapshot. Pages that are the same in
+ * both products become one entry listing both.
  *
- * @param {string} url
- * @returns {Promise<Response>}
- */
-async function get(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`GET ${url}: ${response.status} ${response.statusText}`);
-  return response;
-}
-
-/**
- * Downloads the reference archives and writes the snapshot. Pages that are the
- * same in both products become one entry listing both.
- *
- * @returns {Promise<void>}
+ * @returns {Promise<Snapshot>}
  */
 async function fetchSnapshot() {
-  // Read every archive from the branch's current commit, which the snapshot
-  // then names: an update is reproducible, and a diff says what it came from.
-  const commit = /** @type {{ sha: string }} */ (await (await get(
-    `https://api.github.com/repos/${REFERENCE_REPO}/commits/${REFERENCE_BRANCH}`
-  )).json()).sha;
+  const commit = await latestCommit(REFERENCE_REPO, REFERENCE_BRANCH, "Content");
   const referenceUrl = `https://raw.githubusercontent.com/${REFERENCE_REPO}/${commit}/Content`;
 
   /** @type {Map<string, RefEntry>} */
@@ -252,7 +211,7 @@ async function fetchSnapshot() {
       const url = `${referenceUrl}/${product}/Reference/${kind}s.zip`;
       const response = await get(url);
       let pages = 0;
-      for (const [filePath, data] of unzip(Buffer.from(await response.arrayBuffer()))) {
+      for (const [filePath, data] of readZip(Buffer.from(await response.arrayBuffer()))) {
         if (!filePath.endsWith(".html") || /\/(functions|operations)\.html$/.test(filePath)) continue;
         const entry = parsePage(kind, product, filePath, data.toString("utf8"));
         if (!entry) continue;
@@ -273,9 +232,8 @@ async function fetchSnapshot() {
     }
   }
   const sorted = [...entries.values()].sort((a, b) =>
-    a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.products[0].localeCompare(b.products[0]));
-  const snapshot = { source: `${referenceUrl}/{${PRODUCTS.join(",")}}/Reference/{functions,operations}.zip`, entries: sorted };
-  fs.writeFileSync(SNAPSHOT_PATH, JSON.stringify(snapshot, null, 1) + "\n");
+    compareNames(a.kind, b.kind) || compareNames(a.name, b.name) || compareNames(a.products[0], b.products[0]));
+  return { source: `${referenceUrl}/{${PRODUCTS.join(",")}}/Reference/{functions,operations}.zip`, entries: sorted };
 }
 
 // -----------------------------------------------------------------------------
@@ -388,7 +346,7 @@ function entryPages(pages, products) {
  * sigil -- the sigil picks the return type -- so it goes into all three
  * function tables, marked `anySigil`, and is stored once.
  *
- * @param {{ source: string, entries: RefEntry[] }} snapshot
+ * @param {Snapshot} snapshot
  * @param {ReadonlySet<string>} declared - NAMESPACES, lower-cased
  * @returns {{
  *   tables: ReferenceTables,
@@ -409,7 +367,7 @@ function buildReference(snapshot, declared) {
   const compact = { functions: {}, operations: {} };
   const letters = Object.entries(PRODUCT_LETTERS);
 
-  for (const [, variants] of [...byName].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [, variants] of [...byName].sort(([a], [b]) => compareNames(a, b))) {
     // Otter first (it has most of them); other products' differing forms become overloads.
     variants.sort((a, b) => PRODUCTS.indexOf(a.products[0]) - PRODUCTS.indexOf(b.products[0]));
     const [primary, ...others] = variants;
@@ -514,11 +472,10 @@ function buildReference(snapshot, declared) {
  * Renders src/inedo-reference-data.js: the compact reference, one entry per
  * line.
  *
- * @param {{ source: string, entries: RefEntry[] }} snapshot
+ * @param {Snapshot} snapshot
  * @returns {string}
  */
 function render(snapshot) {
-  const { NAMESPACES } = require(path.join(__dirname, "..", "src", "namespaces.js"));
   const declared = new Set([...NAMESPACES].map((n) => n.toLowerCase()));
   const { compact } = buildReference(snapshot, declared);
   /**
@@ -569,10 +526,11 @@ const LINK_CHECK_CONCURRENCY = 8;
  * @returns {Promise<number>} The process exit code
  */
 async function checkLinks() {
-  const data = require(path.join(__dirname, "..", "src", "language-data.js"));
+  // Loaded here, not above: it loads the very file this script may have to repair.
+  const data = require("../src/language-data");
   const docs = [
-    ...["operationDocs", "scalarFunctionDocs", "vectorFunctionDocs", "mapFunctionDocs", "variableDocs"]
-      .flatMap((table) => Object.values(data[table])),
+    ...[data.operationDocs, data.scalarFunctionDocs, data.vectorFunctionDocs, data.mapFunctionDocs, data.variableDocs]
+      .flatMap((table) => Object.values(table)),
     ...Object.values(data.operationVariants).flat(),
   ];
   const urls = [...new Set(docs.flatMap((doc) => Object.values(doc.docUrls ?? {})))];
@@ -605,14 +563,19 @@ async function checkLinks() {
  * @returns {Promise<number>} The process exit code.
  */
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  if (args.has("--check-links")) return checkLinks();
-  if (args.has("--fetch")) await fetchSnapshot();
+  const { values } = parseArgs({
+    options: { "check-links": { type: "boolean" }, fetch: { type: "boolean" }, check: { type: "boolean" } },
+  });
+  if (values["check-links"]) return checkLinks();
 
-  const snapshot = JSON.parse(fs.readFileSync(SNAPSHOT_PATH, "utf8"));
+  const snapshot = values.fetch
+    ? await fetchSnapshot()
+    : /** @type {Snapshot} */ (JSON.parse(fs.readFileSync(SNAPSHOT_PATH, "utf8")));
   const output = render(snapshot);
+  // Only now: a download the generator can't handle leaves the old snapshot.
+  if (values.fetch) fs.writeFileSync(SNAPSHOT_PATH, JSON.stringify(snapshot, null, 1) + "\n");
 
-  if (args.has("--check")) {
+  if (values.check) {
     const current = fs.existsSync(OUTPUT_PATH) ? fs.readFileSync(OUTPUT_PATH, "utf8").replace(/\r\n/g, "\n") : "";
     if (current !== output) {
       console.error(
@@ -641,4 +604,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { buildReference };
+module.exports = { buildReference, fetchSnapshot, parsePage };

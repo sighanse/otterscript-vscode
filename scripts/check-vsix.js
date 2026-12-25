@@ -20,8 +20,10 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const zlib = require("node:zlib");
 const Module = require("node:module");
+const { parseArgs } = require("node:util");
+
+const { readZip } = require("./zip");
 
 /**
  * Every file the package must hold, and nothing else. vsce adds the first
@@ -47,49 +49,6 @@ const PACKAGED_FILES = Object.freeze([
  * source map or left unminified is several times that.
  */
 const MAX_BUNDLE_BYTES = 600 * 1024;
-
-/**
- * The files of a zip archive, by name. Reads the central directory at the
- * end of the file, as unzip does, and inflates each entry; enough for the
- * archives vsce writes (no ZIP64, no encryption).
- *
- * @param {Buffer} zip
- * @returns {Map<string, Buffer>}
- */
-function readZip(zip) {
-  // The end-of-central-directory record: 22 bytes plus a comment of at most 64 KB.
-  let end = zip.length - 22;
-  const lowest = Math.max(0, zip.length - 22 - 0xffff);
-  while (end >= lowest && zip.readUInt32LE(end) !== 0x06054b50) end--;
-  if (end < lowest) throw new Error("not a zip archive (no end of central directory)");
-
-  const count = zip.readUInt16LE(end + 10);
-  let entry = zip.readUInt32LE(end + 16);
-  /** @type {Map<string, Buffer>} */
-  const files = new Map();
-  for (let i = 0; i < count; i++) {
-    if (zip.readUInt32LE(entry) !== 0x02014b50) throw new Error(`broken central directory at entry ${i}`);
-    const method = zip.readUInt16LE(entry + 10);
-    const compressedSize = zip.readUInt32LE(entry + 20);
-    const size = zip.readUInt32LE(entry + 24);
-    const nameLength = zip.readUInt16LE(entry + 28);
-    const extraLength = zip.readUInt16LE(entry + 30);
-    const commentLength = zip.readUInt16LE(entry + 32);
-    const local = zip.readUInt32LE(entry + 42);
-    const name = zip.toString("utf8", entry + 46, entry + 46 + nameLength);
-
-    // The data follows the entry's local header, whose name and extra field
-    // lengths may differ from the central directory's.
-    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-    const stored = zip.subarray(start, start + compressedSize);
-    if (method !== 0 && method !== 8) throw new Error(`${name}: unsupported compression method ${method}`);
-    const data = method === 8 ? zlib.inflateRawSync(stored) : stored;
-    if (data.length !== size) throw new Error(`${name}: ${data.length} bytes, but the archive says ${size}`);
-    files.set(name, data);
-    entry += 46 + nameLength + extraLength + commentLength;
-  }
-  return files;
-}
 
 /**
  * Loads a bundle's code as a CommonJS module (its `vscode` import gets the
@@ -194,10 +153,13 @@ function sourceRegistrations() {
 
 if (require.main === module) {
   const pkg = require("../package.json");
-  const file = process.argv[2] ?? `${pkg.name}-${pkg.version}.vsix`;
+  let file = `${pkg.name}-${pkg.version}.vsix`;
   /** @type {string[]} */
   let problems;
   try {
+    const { positionals } = parseArgs({ allowPositionals: true });
+    if (positionals.length > 1) throw new Error("give one package at most");
+    file = positionals[0] ?? file;
     problems = checkPackage(readZip(fs.readFileSync(file)), pkg, sourceRegistrations());
   } catch (err) {
     problems = [err instanceof Error ? err.message : String(err)];
@@ -207,4 +169,4 @@ if (require.main === module) {
   else console.log(`${file}: ${PACKAGED_FILES.length} files as expected; both bundles activate`);
 }
 
-module.exports = { MAX_BUNDLE_BYTES, PACKAGED_FILES, activationRegistrations, checkPackage, readZip, sourceRegistrations };
+module.exports = { MAX_BUNDLE_BYTES, PACKAGED_FILES, activationRegistrations, checkPackage, sourceRegistrations };
