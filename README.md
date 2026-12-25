@@ -26,6 +26,7 @@ This extension started as a learning project while implementing [custom webhook 
 - Module navigation: hover on `call MyModule` (its declaration and comment), completion and signature help for its arguments, Go to Definition (F12, also to a module declared in another workspace file), Find All References (Shift+F12) and Rename (F2) across workspace files, CodeLens reference counts, Outline and breadcrumbs, and Go to Symbol in Workspace (`Ctrl+T`); completion of module names after `call`, from this file and the rest of the workspace
 - Variables: a faded hint on a variable the file assigns but never reads; hover shows where one of the file's own variables gets its value (the assignment lines, or the module parameter, `foreach` or operation output it comes from) and how often it's used; completion of the ones the file uses, Go to Definition (F12) to where they're assigned, Rename (F2) everywhere in the file (strings included), and highlighting all occurrences of a variable (`$x`, `@list`, `%map`, `${my var}`) or module, with declarations and assignments marked as writes
 - `with` blocks and `await`: completion of the directives (`retry`, `timeout`, `executionPolicy`, `async`, `lock`, `isolation`, `credentials`) and of `executionPolicy`'s values, hover on each, and checks for an unknown directive or a value it doesn't take; after `await`, completion of the file's `async` tokens, a hover listing the blocks it waits for, and a hint when no block in the file starts that token
+- Format Document (`Shift+Alt+F`) and Format Selection: correct a script's indentation, and nothing else. Lines inside a string stay as they are, arguments you aligned by hand stay aligned, and text templates (`<% %>`) and scripts whose brackets don't match are left alone. To format on save, turn on VS Code's `editor.formatOnSave`
 - Code folding via `#region` / `#endregion` and block structure
 - Snippets for common patterns: `module`, `call`, `async` / `await`, `lock`, `forserver` and `foreachserver` blocks, and `teamscard`: a complete Teams webhook body with an Adaptive Card
 
@@ -37,7 +38,8 @@ In active development. Developed and tested mainly against **ProGet** — OtterS
 
 - It does not execute OtterScript — diagnostics are static, best-effort pattern checks, not proof a script will run correctly; they prefer missing a problem over flagging correct code
 - It does not connect to Otter, ProGet, or other Inedo services
-- It does not format your code, and fixes nothing on its own: fixes are only applied when you invoke a quick fix or **Fix All Issues**, or on save when you turn that on (see above)
+- It fixes nothing on its own: fixes are only applied when you invoke a quick fix or **Fix All Issues**, or on save when you turn that on (see above)
+- Its formatter corrects indentation only: it doesn't change spacing within a line, wrap lines or move braces
 
 ## Getting Started
 
@@ -54,6 +56,7 @@ All features are enabled by default and can be toggled individually:
 - `otterscript.hover.enable` — hover documentation
 - `otterscript.codeLens.enable` — CodeLens reference counts above module declarations
 - `otterscript.workspaceSymbols.enable` — modules in Go to Symbol in Workspace (`Ctrl+T`); cross-file module navigation works either way
+- `otterscript.formatting.enable` — Format Document and Format Selection
 - `otterscript.inlayHints.parameterNames` — parameter names before a function call's positional arguments, `$Substring($x, Offset: 2)` (VS Code's `editor.inlayHints.enabled` also turns all inlay hints off, or on only while you hold `Ctrl+Alt`)
 
 `otterscript.product` (default `"any"`) is the Inedo product your scripts

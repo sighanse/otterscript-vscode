@@ -51,6 +51,7 @@ const { clearDocumentCaches } = require("./document-index");
 // -- Language features
 const { registerCodeActions } = require("./providers/code-actions");
 const { registerCompletion } = require("./providers/completion");
+const { registerFormatting } = require("./providers/formatting");
 const { registerHover } = require("./providers/hover");
 const { registerInlayHints } = require("./providers/inlay-hints");
 const { registerNavigation } = require("./providers/navigation");
@@ -88,7 +89,7 @@ function activate(context) {
   const describeSettings = () =>
     `completion=${settings.completionEnabled}, hover=${settings.hoverEnabled}, ` +
     `signatureHelp=${settings.signatureHelpEnabled}, codeLens=${settings.codeLensEnabled}, ` +
-    `workspaceSymbols=${settings.workspaceSymbolsEnabled}`;
+    `workspaceSymbols=${settings.workspaceSymbolsEnabled}, formatting=${settings.formattingEnabled}`;
   log.info(`Settings loaded: ${describeSettings()}`);
 
   // ============================================================
@@ -120,6 +121,7 @@ function activate(context) {
     diagnostics,
     ...registerCodeActions(settings, diagnostics, runDiagnostics),
     ...registerCompletion(settings, workspaceSymbols.listModules),
+    ...registerFormatting(settings),
     ...registerHover(settings, workspaceSymbols.listModules),
     ...registerInlayHints(settings),
     ...registerNavigation(settings, workspaceSymbols),

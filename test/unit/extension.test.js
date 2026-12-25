@@ -107,7 +107,8 @@ describe("activate", () => {
     const { context, providers, commands } = activateWith(t);
     assert.deepEqual(Object.keys(providers).sort(), [
       "CodeActionsProvider", "CodeLensProvider", "CompletionItemProvider", "DefinitionProvider",
-      "DocumentHighlightProvider", "DocumentSymbolProvider", "FoldingRangeProvider", "HoverProvider",
+      "DocumentFormattingEditProvider", "DocumentHighlightProvider", "DocumentRangeFormattingEditProvider",
+      "DocumentSymbolProvider", "FoldingRangeProvider", "HoverProvider",
       "InlayHintsProvider", "ReferenceProvider", "RenameProvider", "SignatureHelpProvider",
       "WorkspaceSymbolProvider",
     ]);

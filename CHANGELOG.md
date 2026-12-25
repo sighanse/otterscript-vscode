@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- Format Document and Format Selection: correct a script's indentation, and nothing else. Lines inside a string stay as they are, arguments aligned by hand stay aligned, and text templates (`<% %>`) and scripts whose brackets don't match are left alone. If you have `editor.formatOnSave` on, scripts are now formatted on save; `otterscript.formatting.enable` turns formatting off
+
 ### Fixed
 
+- Reindent Lines, and the indentation of pasted lines and new ones, follow a script's brackets: a closing `}` goes back out, the `{` on the line after `if` or `foreach` lines up with it, and the arguments in a multi-line call are indented
 - In a text template, an apostrophe in the text (`It's`, `$PackageName's`) no longer hides the `<% %>` tags after it from diagnostics, hover, completion and folding, and no longer colors the rest as a string. The checks of the tags themselves also see one after a URL, a `#` heading or a short HTML element (`<% } %><b>`)
 - In a text template, a sentence with the words `module` or `call` is no longer taken for a module or a module call
 

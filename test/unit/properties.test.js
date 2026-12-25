@@ -314,6 +314,36 @@ describe("the document-wide providers, on any text", () => {
   });
 });
 
+describe("Format Document, on any text", () => {
+  it("changes only the spaces lines start with, not in strings, and nothing the second time", () => {
+    /** @param {any} document */
+    const format = (document) => {
+      const edits = providers.DocumentFormattingEditProvider[0].provideDocumentFormattingEdits(document, { tabSize: 4, insertSpaces: true });
+      for (const { range } of edits) assertRangeInDocument(document, range, "formatting");
+      return applyEdit(document, { entries: () => [[document.uri, edits]] });
+    };
+    /**
+     * Every line without its indentation, but as written when it starts in a string.
+     *
+     * @param {string} text
+     * @returns {string[]}
+     */
+    const content = (text) => {
+      const state = createCodeScanState();
+      return text.split("\n").map((line) => {
+        const inString = state.inString || state.swimDelimiter !== null;
+        maskNonCodeSpans(line, state);
+        return inString ? line : line.trimStart();
+      });
+    };
+    fc.assert(fc.property(otterText, (text) => {
+      const formatted = format(makeDocument(text));
+      assert.deepEqual(content(formatted), content(text));
+      assert.equal(format(makeDocument(formatted)), formatted);
+    }), RUN);
+  });
+});
+
 describe("the position-based providers, anywhere in any text", () => {
   it("complete, hover, help with signatures and navigate without crashing, inside the document", async () => {
     await fc.assert(fc.asyncProperty(withOffsets, async ([text, offsets]) => {

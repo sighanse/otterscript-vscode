@@ -61,7 +61,7 @@ the Web).
   error in the editor too
 - `src/providers/`: one module per group of language features (completion,
   hover, signature help, inlay hints, navigation, workspace symbols, quick
-  fixes)
+  fixes, formatting)
 - `src/diagnostics.js`, `src/adaptivecard.js` and `src/json-check.js` (a
   template's JSON output): the checks
 - `src/scanner.js`: text scanning (strings, comments, template tags). It must

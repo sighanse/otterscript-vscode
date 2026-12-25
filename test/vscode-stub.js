@@ -142,6 +142,27 @@ class Diagnostic {
 /** Mirrors `vscode.FoldingRangeKind`. */
 const FoldingRangeKind = Object.freeze({ Comment: 1, Imports: 2, Region: 3 });
 
+/** Mirrors `vscode.TextEdit`, as far as the formatter uses it. */
+class TextEdit {
+  /**
+   * @param {Range} range
+   * @param {string} newText
+   */
+  constructor(range, newText) {
+    this.range = range;
+    this.newText = newText;
+  }
+
+  /**
+   * @param {Range} range
+   * @param {string} newText
+   * @returns {TextEdit}
+   */
+  static replace(range, newText) {
+    return new TextEdit(range, newText);
+  }
+}
+
 class FoldingRange {
   /**
    * @param {number} start
@@ -640,6 +661,7 @@ const vscode = {
   DiagnosticTag,
   FoldingRange,
   FoldingRangeKind,
+  TextEdit,
   Location,
   MarkdownString,
   Hover,
@@ -674,6 +696,8 @@ const vscode = {
     registerDocumentHighlightProvider: recordProvider("DocumentHighlightProvider"),
     registerDocumentSymbolProvider: recordProvider("DocumentSymbolProvider"),
     registerCodeLensProvider: recordProvider("CodeLensProvider"),
+    registerDocumentFormattingEditProvider: recordProvider("DocumentFormattingEditProvider"),
+    registerDocumentRangeFormattingEditProvider: recordProvider("DocumentRangeFormattingEditProvider"),
     registerFoldingRangeProvider: recordProvider("FoldingRangeProvider"),
     registerWorkspaceSymbolProvider: recordProvider("WorkspaceSymbolProvider"),
     registerCodeActionsProvider: recordProvider("CodeActionsProvider"),
