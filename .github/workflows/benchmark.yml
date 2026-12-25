@@ -1,0 +1,46 @@
+name: Benchmark
+
+# Compares the speed of the checks and providers with the base branch's, both
+# timed on the same runner (test/benchmark/). Being slower doesn't fail the
+# run: a new check costs time. It shows as a warning, with the times in the
+# run's summary.
+on:
+  pull_request:
+    types: [ opened, synchronize, reopened ] # Skip closed PRs
+    paths:
+      - 'src/**'
+      - 'test/benchmark/**'
+      - '.github/workflows/benchmark.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # All history: the base branch is a commit to compare with.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No npm ci: src/ and the benchmark use no npm packages.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Compare with the base branch
+        shell: bash # With pipefail, so a crash isn't hidden by `tee`
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: |
+          echo "## Speed compared with $BASE" >> "$GITHUB_STEP_SUMMARY"
+          node test/benchmark/benchmark.js "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
