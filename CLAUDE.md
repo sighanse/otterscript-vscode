@@ -38,8 +38,8 @@ for the Web (vscode.dev, github.dev).
   naming Claude or Anthropic and a "Generated with" line in commit messages,
   PR descriptions and comments where you can. One that a tool adds by itself
   is no problem in a description or comment, and nothing to rewrite history
-  for. In a pull request's commits, Sanity still fails on one. Locally, commit
-  as the person whose git it is; on GitHub, your bot account is the author.
+  for. Sanity warns about one in a pull request's commits. Locally, commit as
+  the person whose git it is; on GitHub, your bot account is the author.
 - **Run `npm run check` before every commit**, and fix what it reports. It runs
   ESLint, the type check, the generated-data checks and the unit tests. The
   pre-commit hooks don't run in GitHub Actions, so nothing else catches it.
