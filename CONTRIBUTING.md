@@ -221,7 +221,8 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    For now the Marketplace is published to by hand: while the `release`
    environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` variables aren't set,
    the workflow skips the Marketplace with a warning, so upload the package
-   from the GitHub release to the Marketplace yourself.
+   from the GitHub release to the Marketplace yourself. The run is green all
+   the same; the summary on its page says which stores got the release.
    To let the workflow publish there, sign it in with Microsoft Entra ID
    (no stored secret; the Marketplace's personal access tokens stopped
    working on 2026-12-01):

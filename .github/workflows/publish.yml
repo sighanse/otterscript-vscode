@@ -169,16 +169,19 @@ jobs:
       # Whether that identity may publish as this publisher, found out without
       # publishing: signing in alone doesn't tell.
       - name: Check the Marketplace access
+        id: access
         if: vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != ''
         run: npx --no-install vsce verify-pat --azure-credential sighanse
 
       # --skip-duplicate lets a run that failed half-way be run again.
       - name: Publish to Marketplace
+        id: marketplace
         if: ${{ !inputs.dry_run && vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' }}
         run: |
           npx --no-install vsce publish --packagePath "$VSIX" --skip-duplicate --azure-credential
 
       - name: Publish to Open VSX
+        id: openvsx
         if: ${{ !inputs.dry_run }}
         run: |
           npx --no-install ovsx publish "$VSIX" --skip-duplicate --trusted-publishing
@@ -187,6 +190,7 @@ jobs:
       # the version's CHANGELOG section as the notes. Skipped when the
       # release exists.
       - name: Create GitHub release
+        id: release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -197,3 +201,41 @@ jobs:
           else
             gh release create "v$VERSION" "$VSIX" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file release-notes.md
           fi
+
+      # On the run's page, where each store stands: a skipped Marketplace step
+      # leaves the run green, and its warning is easy to miss.
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          ACCESS: ${{ steps.access.outcome }}
+          MARKETPLACE: ${{ steps.marketplace.outcome }}
+          OPEN_VSX: ${{ steps.openvsx.outcome }}
+          RELEASE: ${{ steps.release.outcome }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.build.outputs.version }}
+        run: |
+          # $1: the name, $2: the step's outcome, $3: what to do if it didn't publish.
+          line() {
+            if [ "$2" = "success" ]; then
+              echo "- ✅ $1: done"
+            else
+              echo "- ❌ **$1: NOT done** ($2). $3"
+            fi
+          }
+          {
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "## Dry run of $VERSION: nothing was published"
+              echo ""
+              if [ "$ACCESS" = "skipped" ]; then
+                echo "- ⚠️ Marketplace: sign-in not set up or not reached, so a real run would skip it"
+              else
+                line "Marketplace access check" "$ACCESS" "See the step's log."
+              fi
+            else
+              echo "## Release $VERSION"
+              echo ""
+              line "Marketplace" "$MARKETPLACE" "Upload the .vsix from the [GitHub release]($RELEASE_URL) at <https://marketplace.visualstudio.com/manage>."
+              line "Open VSX" "$OPEN_VSX" "Run the workflow again."
+              line "GitHub release" "$RELEASE" "Run the workflow again."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
