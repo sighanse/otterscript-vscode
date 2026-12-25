@@ -40,12 +40,12 @@
 # BASIC VARIABLES & ASSIGNMENTS
 ###############################################################################
 
+global $environment = $EnvironmentName;   # before every other statement
+
 set $name = "OtterScript";
 set $count = 3;
 set $pi = 3.14;
 Log-Information "$name: pi is about $pi";
-
-global $environment = $EnvironmentName;
 
 ###############################################################################
 # CONTROL FLOW
@@ -383,6 +383,17 @@ if $limit = 10 {                     # EXPECT: assignment-in-condition   quick-f
 }
 if $ready & $enabled {               # EXPECT: invalid-operator          quick-fix: change '&' to '&&'
 }
+
+with lock=a {
+    with lock=b {                    # EXPECT: nested-lock               no fix offered
+        Log-Information "locked";
+    }
+}
+
+global $late = $name;                # EXPECT: misplaced-global          no fix offered
+
+continue;                            # EXPECT: break-outside-loop        no fix offered
+
 for idx = 1 to 10                    # EXPECT: incorrect-for-usage       quick-fix: convert 'for' to 'foreach'
 
 # ---------------------------------------------------------------------------
@@ -403,7 +414,6 @@ for server "web-01" {                # 'for <context>' binding — no incorrect-
 }
 if $count == 3 $count < 5 {          # missing operator between expressions — NOT diagnosed; highlighting recovers
 }
-continue;                            # 'continue' outside a loop — NOT diagnosed
 @asVector = @FromJson($json);        # @ form of a sigil-polymorphic function — no unknown-vector-function
 %asMap = %ListItem(@records, 1);     # % form — no unknown-function warning of any kind
 Log-Information "$ToUpper stays literal inside a string";
@@ -445,13 +455,16 @@ if $done {                           # EXPECT: unbalanced — Unclosed brace(s):
 #   assignment-in-condition ...... 2   (B: $limit=10 ; C: $count=3)
 #   invalid-operator ............. 2   (B: $ready & ; C: & $count)
 #   incorrect-for-usage .......... 1   (B: for idx = 1 to 10)
+#   misplaced-global ............. 1   (B: global $late)
+#   nested-lock .................. 1   (B: lock=b)
+#   break-outside-loop ........... 1   (B: continue)
 #   unbalanced (Extra ']') ....... 1   (A: @Split(...)] )
 #   unbalanced (Unclosed '{') .... 1   (F: if $done {)
 #   unused-variable .............. 1   (A: $neverRead)
 #   -----------------------------------
-#   TOTAL ........................ 18
+#   TOTAL ........................ 21
 #
 # Sections D and E of PART 2 contribute 1 more (the tracked false positive in
-# §E), so the Problems panel shows 19 items total. Everything in PART 1 and
+# §E), so the Problems panel shows 22 items total. Everything in PART 1 and
 # every "MUST NOT FLAG" line in §D must contribute 0.
 ###############################################################################

@@ -1965,7 +1965,8 @@ with retry=3, timeout=30 {
 
 **Notes:**
 - Directives apply only to the enclosed block
-- Nested \`with\` blocks are allowed
+- Nested \`with\` blocks are allowed, but a \`lock\` inside another one ends the run with
+  an error
 `
   },
   "set": {

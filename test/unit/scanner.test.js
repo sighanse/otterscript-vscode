@@ -88,7 +88,7 @@ describe("createCodeScanState", () => {
 // ============================================================
 
 describe("isUnescapedQuoteAt", () => {
-  it("is true when no backslash precedes the quote", () => {
+  it("is true when no backtick precedes the quote", () => {
     assert.equal(isUnescapedQuoteAt('a"', 1), true);
   });
 
@@ -96,16 +96,19 @@ describe("isUnescapedQuoteAt", () => {
     assert.equal(isUnescapedQuoteAt('"abc"', 0), true);
   });
 
-  it("is false with a single (odd) preceding backslash — the quote is escaped", () => {
-    assert.equal(isUnescapedQuoteAt('a\\"', 2), false);
+  it("is false with an odd number of preceding backticks — the quote is escaped", () => {
+    assert.equal(isUnescapedQuoteAt('a`"', 2), false);
+    assert.equal(isUnescapedQuoteAt('a```"', 4), false);
   });
 
-  it("is true with two (even) preceding backslashes — the backslash is escaped, not the quote", () => {
-    assert.equal(isUnescapedQuoteAt('a\\\\"', 3), true);
+  it("is true with an even number of them — the backtick is escaped, not the quote", () => {
+    assert.equal(isUnescapedQuoteAt('a``"', 3), true);
   });
 
-  it("is false with three (odd) preceding backslashes", () => {
-    assert.equal(isUnescapedQuoteAt('a\\\\\\"', 4), false);
+  it("is true after a backslash, unless that is the escape character asked for", () => {
+    assert.equal(isUnescapedQuoteAt('a\\"', 2), true);
+    assert.equal(isUnescapedQuoteAt('a\\"', 2, "\\"), false);
+    assert.equal(isUnescapedQuoteAt('a\\\\"', 3, "\\"), true);
   });
 });
 
@@ -175,8 +178,8 @@ describe("maskNonCodeSpans", () => {
   });
 
   it("keeps a string open across an escaped quote", () => {
-    // "a\"b" is one 6-char string literal; the space + tail are code.
-    const line = '"a\\"b" tail';
+    // "a`"b" is one 6-char string literal; the space + tail are code.
+    const line = '"a`"b" tail';
     assert.equal(mask(line), blank(line, 0, 6));
   });
 
@@ -371,7 +374,9 @@ describe("getActiveParameterIndex", () => {
   });
 
   it("handles an escaped quote inside a string without ending it", () => {
-    assert.equal(getActiveParameterIndex('"a\\",b", c'), 1);
+    assert.equal(getActiveParameterIndex('"a`",b", c'), 1);
+    assert.equal(getActiveParameterIndex('"C:\\\\a\\\\", c'), 1);
+    assert.equal(getActiveParameterIndex("it's, c"), 1);
   });
 });
 

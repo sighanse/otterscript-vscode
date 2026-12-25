@@ -82,6 +82,9 @@ for the Web (vscode.dev, github.dev).
 - Same-named operations of different namespaces (`DotNet::Build`,
   `DevEnv::Build`) are separate entries: look them up with
   `lookupOperation(name, namespace)`.
+- The escape character is the backtick, so `"C:\Temp\"` is a whole string. A
+  backslash escapes a quote only in a template's literal text, which is often
+  JSON (`closesProseString`). An apostrophe after a letter is text, in code too.
 - An operation's output argument is written `Name => $variable`.
 - Quick fixes: a fix is preferred (so **Fix All** applies it) only when it
   isn't a guess, such as when only the casing differs.

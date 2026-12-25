@@ -254,6 +254,39 @@
               ],
               "markdownDescription": "A variable the file assigns but never reads (a faded hint). Not checked in a file that reads variables by name, runs other code that can read them, or calls a module declared elsewhere."
             },
+            "misplaced-global": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`global $x = 1;` after another statement or inside a block. OtterScript ends the run with an error that `try` doesn't catch."
+            },
+            "nested-lock": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "A `with lock` block inside another one. OtterScript ends the run with an error that `try` doesn't catch."
+            },
+            "break-outside-loop": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`break;` or `continue;` with no `foreach` around it, which only logs a warning. Not reported in a module, as its call may be in a loop."
+            },
             "duplicate-map-key": {
               "type": "string",
               "enum": [

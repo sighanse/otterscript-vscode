@@ -64,19 +64,37 @@ function createCodeScanState() {
 /**
  * Returns true when a quote at the given index is not escaped.
  *
- * Counts the run of preceding backslashes: an even count (including zero) means
- * the quote itself is not escaped.
+ * Counts the run of preceding escape characters: an even count (including
+ * zero) means the quote itself is not escaped.
  *
  * @param {string} text
  * @param {number} index
+ * @param {"`" | "\\"} [escape] - OtterScript's escape character, the default,
+ *   or JSON's. A backslash is plain text in OtterScript: `"C:\Temp\"` is a
+ *   whole string.
  * @returns {boolean}
  */
-function isUnescapedQuoteAt(text, index) {
-  let backslashCount = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) {
-    backslashCount++;
+function isUnescapedQuoteAt(text, index, escape = "`") {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && text[i] === escape; i--) {
+    count++;
   }
-  return backslashCount % 2 === 0;
+  return count % 2 === 0;
+}
+
+/**
+ * Whether the quote at `index` closes its string in a line that may be a
+ * template's literal text, often JSON, or code. A backslash escapes it in
+ * JSON (`"say \"hi\""`) but not in code (`"C:\Temp\"`). A JSON string ends on
+ * its own line, so the line's last quote closes it in either.
+ *
+ * @param {string} line
+ * @param {number} index
+ * @returns {boolean}
+ */
+function closesProseString(line, index) {
+  return isUnescapedQuoteAt(line, index) &&
+    (isUnescapedQuoteAt(line, index, "\\") || !line.includes(line[index], index + 1));
 }
 
 /**
@@ -84,8 +102,8 @@ function isUnescapedQuoteAt(text, index) {
  * list`, `$PackageName's`), not a quote that opens a string: it follows a
  * letter or digit, or is the `'s` after an expression or a tag
  * (`$(%p.Name)'s`, `<% $x %>'s`). A quote opens after a space, a bracket, `=`,
- * and so on. Only for the text a template writes: in OtterScript code every
- * unescaped `'` outside a string opens one.
+ * and so on. The same goes for code, where text needs no quotes
+ * (`Arguments: it's fine`).
  *
  * @param {string} line
  * @param {number} index
@@ -116,7 +134,7 @@ function findBalancedParenEnd(line, openParenIndex) {
       if (ch === quote && isUnescapedQuoteAt(line, i)) quote = null;
       continue;
     }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '"' || (ch === "'" && !isApostropheAt(line, i))) { quote = ch; continue; }
     if (ch === "(") depth++;
     else if (ch === ")") {
       depth--;
@@ -580,7 +598,8 @@ function findExecutionDirectives(maskedText, text) {
  * {@link scanTemplateLine} and {@link documentUsesTemplateTags}) is a loop
  * over this, so they cannot disagree on what is a string or comment.
  *
- * Recognized: `"..."` and `'...'` strings (backslash-escaped quotes), swim
+ * Recognized: `"..."` and `'...'` strings (backtick-escaped quotes; an
+ * apostrophe, {@link isApostropheAt}, opens none), swim
  * strings (`>>...>>`, `>END>...>END>`: `>`, up to 5 non-`>` chars, `>`, with
  * the body running until the same fish appears again, possibly lines later),
  * `/* *\/` block comments, and `#` / `//` line comments.
@@ -588,9 +607,9 @@ function findExecutionDirectives(maskedText, text) {
  * @param {string} line
  * @param {number} i - Position to classify
  * @param {CodeScanState} state - Mutated in place.
- * @param {boolean} [prose] - The line may be a template's literal text: an
- *   apostrophe ({@link isApostropheAt}) then opens no string, nor does the
- *   `>` of a `%>` open a swim string (`%><b>`).
+ * @param {boolean} [prose] - The line may be a template's literal text: the
+ *   `>` of a `%>` then opens no swim string (`%><b>`), and a backslash may
+ *   escape a quote ({@link closesProseString}).
  * @returns {{ kind: ScanKind, next: number }} `next` is the index just past
  *   the classified piece (`line.length` for a line comment).
  */
@@ -615,7 +634,7 @@ function stepCodeScan(line, i, state, prose = false) {
   }
 
   if (state.inString) {
-    if (ch === state.quote && isUnescapedQuoteAt(line, i)) {
+    if (ch === state.quote && (prose ? closesProseString(line, i) : isUnescapedQuoteAt(line, i))) {
       state.inString = false;
       state.quote = null;
       return { kind: "stringDelimiter", next: i + 1 };
@@ -636,7 +655,7 @@ function stepCodeScan(line, i, state, prose = false) {
     }
   }
 
-  if (ch === '"' || (ch === "'" && !(prose && isApostropheAt(line, i)))) {
+  if (ch === '"' || (ch === "'" && !isApostropheAt(line, i))) {
     state.inString = true;
     state.quote = ch;
     return { kind: "stringDelimiter", next: i + 1 };
@@ -803,7 +822,8 @@ const LITERAL_TEXT_REGEX = /[^"'<$]+/y;
 
 /**
  * Where the quote that closes the one at `line[index]` is, or -1 when the
- * line has none.
+ * line has none. For a template's literal text, often JSON, so a backslash
+ * escapes a quote.
  *
  * @param {string} line
  * @param {number} index
@@ -811,7 +831,7 @@ const LITERAL_TEXT_REGEX = /[^"'<$]+/y;
  */
 function closingQuote(line, index) {
   let close = line.indexOf(line[index], index + 1);
-  while (close !== -1 && !isUnescapedQuoteAt(line, close)) close = line.indexOf(line[index], close + 1);
+  while (close !== -1 && !isUnescapedQuoteAt(line, close, "\\")) close = line.indexOf(line[index], close + 1);
   return close;
 }
 
@@ -1265,7 +1285,7 @@ function getActiveParameterIndex(argsText) {
   for (let i = 0; i < argsText.length; i++) {
     const ch = argsText[i];
 
-    if ((ch === '"' || ch === "'") && !inString) {
+    if ((ch === '"' || (ch === "'" && !isApostropheAt(argsText, i))) && !inString) {
       inString = true;
       quote = ch;
       continue;

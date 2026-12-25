@@ -36,6 +36,7 @@ const {
   createCodeScanState,
   createTemplateScanState,
   documentUsesTemplateTags,
+  blankBracedVariables,
   findExecutionDirectives,
   findTopLevelCommas,
   FUNCTION_CALL_REGEX,
@@ -901,6 +902,9 @@ const DIAGNOSTIC_CODES = Object.freeze([
   "assignment-in-condition",
   "invalid-operator",
   "incorrect-for-usage",
+  "misplaced-global",
+  "nested-lock",
+  "break-outside-loop",
   "duplicate-map-key",
   "duplicate-module",
   "unknown-module",
@@ -971,6 +975,95 @@ function applyDiagnosticRules(issues, rules) {
     if (rule !== undefined && Object.hasOwn(RULE_SEVERITIES, rule)) issue.severity = RULE_SEVERITIES[rule];
     return true;
   });
+}
+
+/**
+ * What surrounds a statement, for {@link findMisplacedStatementDiagnostics}.
+ *
+ * @typedef {{ inModule: boolean, inLoop: boolean, inLock: boolean }} BlockContext
+ */
+
+/**
+ * Statements that Inedo's specification allows only in some places:
+ * - `misplaced-global`: `global $x = 1;` after another statement or in a
+ *   block, an error that ends the run and that no `try` catches
+ * - `nested-lock`: a `with lock` inside another one, the same kind of error
+ * - `break-outside-loop`: `break;` or `continue;` with no `foreach` around
+ *   it, which only logs a warning
+ *
+ * A module's body runs where it is called, so what surrounds its declaration
+ * says nothing about it, and a `break` in it may end the caller's loop.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} maskedText - The document with strings and comments
+ *   blanked, offsets unchanged
+ * @param {string} text - The document's text
+ * @returns {vscode.Diagnostic[]}
+ */
+function findMisplacedStatementDiagnostics(document, maskedText, text) {
+  /** @type {vscode.Diagnostic[]} */
+  const issues = [];
+  /**
+   * @param {number} start
+   * @param {string} word - What to mark, from `start`
+   * @param {string} message
+   * @param {string} code
+   */
+  const report = (start, word, message, code) => {
+    issues.push(offsetDiagnostic(document, start, start + word.length, message, vscode.DiagnosticSeverity.Warning, code));
+  };
+
+  /** Each `with lock` block's `{`, with its `lock` directive. */
+  const locks = new Map();
+  for (const { headerEnd, directives } of findExecutionDirectives(maskedText, text).withs) {
+    const lock = directives.find((d) => d.name.toLowerCase() === "lock");
+    if (lock) locks.set(headerEnd, lock);
+  }
+
+  const code = blankBracedVariables(maskedText);
+  /** @type {BlockContext} */
+  let context = { inModule: false, inLoop: false, inLock: false };
+  /** @type {BlockContext[]} */
+  const outer = [];
+  // Whether a statement other than a global declaration comes before this one.
+  let hasStatement = false;
+  let start = 0;
+  for (const { index: end, 0: symbol } of code.matchAll(/[{};]/g)) {
+    // The statement, or the block's header, that ends here.
+    const statement = code.slice(start, end);
+    const trimmed = statement.trim();
+    const wordStart = start + statement.length - statement.trimStart().length;
+    const word = /^[A-Za-z][\w-]*/.exec(trimmed)?.[0] ?? "";
+    start = end + 1;
+
+    if (word === "global" && /^global\s+[$@%_]/.test(trimmed)) {
+      if (hasStatement || outer.length > 0) {
+        report(wordStart, word,
+          "A global declaration must come before every other statement: here it ends the run with an error. Move it to the top, or use 'set global'.",
+          "misplaced-global");
+      }
+    } else if ((trimmed || symbol === "{") && word !== "module" && !context.inModule) {
+      hasStatement = true;
+    }
+    if ((trimmed === "break" || trimmed === "continue") && symbol === ";" && !context.inLoop && !context.inModule) {
+      report(wordStart, word, `'${word}' outside a 'foreach' block does nothing but log a warning.`, "break-outside-loop");
+    }
+
+    if (symbol === "{") {
+      const lock = locks.get(end);
+      if (lock && context.inLock) {
+        report(lock.nameStart, lock.name,
+          "A 'lock' block inside another one ends the run with an error. Lock only the outer block.", "nested-lock");
+      }
+      outer.push(context);
+      context = word === "module"
+        ? { inModule: true, inLoop: false, inLock: false }
+        : { inModule: context.inModule, inLoop: context.inLoop || word === "foreach", inLock: context.inLock || lock !== undefined };
+    } else if (symbol === "}") {
+      context = outer.pop() ?? context;
+    }
+  }
+  return issues;
 }
 
 /**
@@ -1098,7 +1191,7 @@ function checkTagBody(segments, issues) {
  * @param {string} tagView - `maskTemplateStrings` output for the line
  * @param {number} lineIndex
  * @param {vscode.Diagnostic[]} issues
- * @param {{ count: number, lastLine: number, lastCol: number }} tagBalance
+ * @param {{ count: number, lastLine: number, lastCol: number, escaped: number }} tagBalance
  * @param {{ depth: number }} exprState - Unclosed OtterScript-expression depth
  *   in the literal text (`$(`, `%(`, `@(`, `$Name(`), carried across lines.
  * @param {{ segments: { lineIndex: number, startCol: number, text: string }[] }} tagBody -
@@ -1119,6 +1212,13 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
   for (let col = 0; col < tagView.length; col++) {
     const ch = tagView[col];
     const next = tagView[col + 1];
+
+    // An escaped tag (``<`% ... %>``) is text, and so is the `%>` that ends it.
+    if (tagBalance.count === 0 && tagView.startsWith("<`%", col)) {
+      tagBalance.escaped++;
+      col += 2;
+      continue;
+    }
 
     if (ch === "<" && next === "%") {
       if (tagBalance.count === 0 && exprState.depth > 0) {
@@ -1141,7 +1241,9 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
     }
 
     if (ch === "%" && next === ">") {
-      if (tagBalance.count === 0) {
+      if (tagBalance.count === 0 && tagBalance.escaped > 0) {
+        tagBalance.escaped--;
+      } else if (tagBalance.count === 0) {
         issues.push(lineDiagnostic(
           lineIndex, col, col + 2,
           "Unexpected '%>' - no matching '<%'",
@@ -1282,7 +1384,7 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
   const templateAware = documentUsesTemplateTags(text);
   const tplState = createTemplateScanState();
   const tagScanState = createTemplateScanState();
-  const tagBalance = { count: 0, lastLine: -1, lastCol: -1 };
+  const tagBalance = { count: 0, lastLine: -1, lastCol: -1, escaped: 0 };
   const tplExprState = { depth: 0 };
   /** @type {{ segments: { lineIndex: number, startCol: number, text: string }[] }} */
   const tagBody = { segments: [] };
@@ -1314,6 +1416,10 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
     }
 
     // ------------------------------------------------------------
+    // A line that starts inside a call's parentheses starts with an argument
+    // or its value, not with an operation.
+    const startsInParens = symbols.some((sym) => sym.open === "(" && sym.count > 0);
+
     // Character-by-character symbol balance checks. An extra closer is
     // reported immediately; still-open symbols are reported after the loop.
     // ------------------------------------------------------------
@@ -1405,14 +1511,16 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
     // ------------------------------------------------------------
     // Flag `Frobnicate::Do-Thing` when `Frobnicate` is not a known OtterScript
     // namespace. A missing prefix is NOT flagged -- namespaces are optional.
-    // `call Raft::Module` uses `::` for raft names, not namespaces, so skip it.
+    // Only where an operation can stand: in a value, `::` is part of a
+    // resource's or feed's name (`From: global::AzureCreds`), and after `call`
+    // it follows a raft's.
     for (const match of line.matchAll(NAMESPACE_QUALIFIER_REGEX)) {
       const token = match[2];
       if (KNOWN_NAMESPACES.has(token.toLowerCase())) continue;
 
       const tokenStart = match.index + match[1].length;
-      const beforeToken = line.slice(0, tokenStart);
-      if (/\bcall\s+$/i.test(beforeToken)) continue; // raft-qualified module call
+      if (!isStatementStart(line, tokenStart)) continue;
+      if (startsInParens && line.slice(0, tokenStart).trim() === "") continue;
 
       issues.push(lineDiagnostic(
         lineIndex, tokenStart, tokenStart + token.length,
@@ -1517,6 +1625,8 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
     issues.push(...findDuplicateModuleDiagnostics(document, maskedLines));
     issues.push(...findModuleCallDiagnostics(document, joinedMasked, text, listKnownModules));
     issues.push(...findExecutionDirectiveDiagnostics(document, joinedMasked, text));
+    // A template takes only `if` and `foreach`, and its text isn't code.
+    if (!templateAware) issues.push(...findMisplacedStatementDiagnostics(document, joinedMasked, text));
     issues.push(...findUnusedVariableDiagnostics(document, text));
     if (templateAware) {
       // Triggered by a literal "type": "AdaptiveCard" in the literal output.

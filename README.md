@@ -95,6 +95,9 @@ when no folder is open).
 | `assignment-in-condition` | `=` in a condition where `==` was probably meant |
 | `invalid-operator` | `&` or `\|` where `&&` or `\|\|` is required |
 | `incorrect-for-usage` | `for` used as a loop (use `foreach`) |
+| `misplaced-global` | `global $x = 1;` after another statement or in a block, which ends the run with an error |
+| `nested-lock` | `with lock` inside another `with lock` block, which ends the run with an error |
+| `break-outside-loop` | `break` or `continue` with no `foreach` around it |
 | `duplicate-map-key` | The same key twice in a `%(...)` map |
 | `duplicate-module` | Two modules with the same name in one file |
 | `unknown-module` | `call` of a module that no file in the workspace declares, when one has a similar name, e.g. `call Deplyo` with a module `Deploy` (a hint) |

@@ -48,7 +48,7 @@ describe("indentationRules", () => {
   });
 
   it("doesn't indent after closed brackets, or ones in a string or comment", () => {
-    assertReindents("Foo($Bar(1), 2);", "Log \"a (\";", "Log 'say \\'(', b;", "# if {", "// (", "Log ${my var};", "Foo;");
+    assertReindents("Foo($Bar(1), 2);", "Log \"a (\";", "Log 'say `'(', b;", "Log \"C:\\(\\\";", "# if {", "// (", "Log ${my var};", "Foo;");
   });
 
   it("indents the code of a template's tags", () => {
@@ -56,7 +56,7 @@ describe("indentationRules", () => {
   });
 
   it("takes time in proportion to a line's length", () => {
-    for (const part of ["(", "(a", "()", "((", "\"", "'(", "{\"a\"", "/", "/*", "a'", "(()", "\\"]) {
+    for (const part of ["(", "(a", "()", "((", "\"", "'(", "{\"a\"", "/", "/*", "a'", "(()", "\\", "`"]) {
       const line = part.repeat(3000);
       assert.deepEqual(assertLinearTime(() => { increase.test(line); return []; }), [], part);
     }

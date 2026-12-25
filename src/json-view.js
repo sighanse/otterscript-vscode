@@ -33,7 +33,7 @@ function findJsonStringTokens(text) {
     if (text[i] !== '"') { i++; continue; }
     const start = i;
     let j = i + 1;
-    while (j < text.length && !(text[j] === '"' && isUnescapedQuoteAt(text, j))) j++;
+    while (j < text.length && !(text[j] === '"' && isUnescapedQuoteAt(text, j, "\\"))) j++;
     if (j >= text.length) break; // unterminated -- malformed JSON, not this module's concern
     tokens.push({ value: text.slice(start + 1, j), start, end: j });
     i = j + 1;

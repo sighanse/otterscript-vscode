@@ -433,7 +433,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.otterscript",
-              "match": "\\\\."
+              "match": "`.|\\\\\\\\|\\\\\"(?=.*\")"
             },
             { "include": "#nested-expressions" }
           ]
@@ -445,7 +445,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.otterscript",
-              "match": "\\\\."
+              "match": "`.|\\\\\\\\|\\\\'(?=.*')"
             },
             { "include": "#nested-expressions" }
           ]

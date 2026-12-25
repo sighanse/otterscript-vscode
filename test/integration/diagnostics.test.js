@@ -64,8 +64,10 @@ describe("diagnostics", () => {
   it("publishes the documented number of diagnostics for the sample files", async () => {
     // Same counts as test/unit/fixtures.test.js, but through VS Code itself.
     for (const [file, expected] of [
-      ["sample.otter", 19],
+      ["sample.otter", 22],
       ["sample-valid.otter", 0],
+      ["sample-docs.otter", 0],
+      ["sample-docs-template.otter", 0],
       ["sample-template.otter", 13],
       ["sample-template-valid.otter", 0],
       ["sample-card-version.otter", 5],

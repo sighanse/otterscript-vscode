@@ -1287,6 +1287,90 @@ describe("updateDiagnostics — with directives and await", () => {
   });
 });
 
+describe("updateDiagnostics — escapes and unquoted text", () => {
+  /** @param {string} source */
+  const codes = (source) => diagnose(source).map((d) => d.code);
+
+  it("takes a backslash before a closing quote for text: the escape character is the backtick", () => {
+    assert.deepEqual(codes('Copy-Files\n(\n    From: "C:\\A\\",\n    To: "D:\\B\\"\n);'), []);
+    assert.deepEqual(codes("Copy-Files(From: 'C:\\A\\', To: 'D:\\B\\');"), []);
+    assert.deepEqual(codes('Copy-Files(From: "say `"(`"", To: "b");'), []);
+  });
+
+  it("still checks the lines after a path that ends in a backslash", () => {
+    assert.deepEqual(codes('Ensure-Directory "C:\\T\\";\nEnsure-Direktory "x";'), ["unknown-operation"]);
+  });
+
+  it("doesn't take a script for a template because of such a path", () => {
+    assert.deepEqual(codes('Ensure-Directory "C:\\T\\";\nEnsure-Direktory "<% %>";'), ["unknown-operation"]);
+  });
+
+  it("keeps a backslash-escaped quote in a template's JSON in its string", () => {
+    assert.deepEqual(codes('{\n  "a": "say \\"<% x\\" ok",\n  "b": "$PackageName"\n}\n<% if $x { %>\n<% } %>'), []);
+  });
+
+  it("takes an apostrophe in unquoted text for text", () => {
+    assert.deepEqual(codes("Exec\n(\n    FileName: x.exe,\n    Arguments: it's fine\n);"), []);
+    assert.deepEqual(codes("Log-Information Don't stop;\nEnsure-Direktory x;"), ["unknown-operation"]);
+    assert.deepEqual(codes("if $Compare($a, ==, 'x') || $b=='(' {\n}"), []);
+  });
+
+  it("knows an escaped template tag, also one closed on a later line", () => {
+    assert.deepEqual(codes("<% if $x { %>\nWrite <`% x %> here, or <`%\n%>.\n<% } %>"), []);
+    assert.deepEqual(codes("<% if $x { %>\n<`% a %> %>\n<% } %>"), ["template-unexpected-close"], "one closer for each");
+  });
+
+  it("flags an unknown namespace only on an operation, not in a value", () => {
+    assert.deepEqual(codes("ProGet::Get-Package\n(\n    From: global::Creds, Source: feed::internal\n);").filter((c) => c === "unknown-namespace"), []);
+    assert.deepEqual(only("Exec\n(\n    FileName:\n        global::Creds,\n    Arguments: x\n);", "unknown-namespace"), []);
+    assert.equal(only("{ Frobnicate::Do-Thing a; }", "unknown-namespace").length, 1);
+  });
+});
+
+describe("updateDiagnostics — statements out of place", () => {
+  /**
+   * Each diagnostic of `code` in `source` as `line:start-end`.
+   *
+   * @param {string} source
+   * @param {string} code
+   * @returns {string[]}
+   */
+  const where = (source, code) => only(source, code).map((d) => `${d.range.start.line}:${d.range.start.character}-${d.range.end.character}`);
+
+  it("misplaced-global: a global declaration after another statement, or in a block", () => {
+    assert.deepEqual(where("##AH:UseTextMode\nglobal $a = 1;\nglobal @b = @(1);\nset $x = 1;\nglobal $c = 2;", "misplaced-global"), ["4:0-6"]);
+    assert.deepEqual(where("{\n  global $c = 2;\n}", "misplaced-global"), ["1:2-8"]);
+    assert.equal(only("warn;\nglobal $c = 2;", "misplaced-global")[0].severity, DiagnosticSeverity.Warning);
+  });
+
+  it("misplaced-global: leaves set global, a module declared before it, strings and comments alone", () => {
+    assert.deepEqual(where('# global $a\nmodule M {\n  warn;\n}\nglobal ${my var} = "x;";\nset global $b = 1;\nset $c = "\nglobal $d";', "misplaced-global"), []);
+  });
+
+  it("nested-lock: a lock in a locked block, however deep", () => {
+    assert.deepEqual(where("with lock=a {\n  if $x {\n    with retry=2, lock {\n    }\n  }\n}", "nested-lock"), ["2:18-22"]);
+    assert.deepEqual(where("with lock=a {\n}\nwith lock=b {\n  with retry=2 {\n  }\n}", "nested-lock"), []);
+    assert.deepEqual(where("with lock=a {\n  module M {\n    with lock=b {\n    }\n  }\n}", "nested-lock"), [], "a module runs where it's called");
+  });
+
+  it("break-outside-loop: break and continue without a foreach around them", () => {
+    assert.deepEqual(where("foreach $a in @b {\n  if $a == 1 { continue; } else { break; }\n}\nbreak;\nif $x { continue; }", "break-outside-loop"), ["3:0-5", "4:8-16"]);
+    assert.deepEqual(where("foreach server in @s\n{\n  try { break; } catch { continue; }\n}", "break-outside-loop"), []);
+    assert.deepEqual(where("module M {\n  break;\n}", "break-outside-loop"), [], "its call may be in a loop");
+    assert.deepEqual(where("Log-Information break;\nset $x = ${break};", "break-outside-loop"), []);
+  });
+
+  it("checks no template, where only if and foreach work", () => {
+    assert.deepEqual(diagnose("<% foreach $a in @b { %>$a<% if $a == 1 { break; } %><% } %><% break; %>").map((d) => d.code), []);
+  });
+
+  it("survives unmatched braces and takes time linear in the nesting", () => {
+    assert.deepEqual(where("}}}\nglobal $a = 1;", "break-outside-loop"), []);
+    const source = "with lock=a {\n  foreach $i in @l { break; }\n".repeat(20000);
+    assert.equal(assertLinearTime(() => only(source, "nested-lock")).length, 19999);
+  });
+});
+
 describe("updateDiagnostics — unused variables", () => {
   /**
    * Each unused-variable diagnostic in `source` as `line:start-end`.
