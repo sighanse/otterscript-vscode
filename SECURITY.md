@@ -24,8 +24,6 @@ If you believe you have discovered a **security vulnerability** in this extensio
 - Please use **GitHub’s Private Vulnerability Reporting** feature (via the **Security** tab).
 - Do **not** disclose security issues publicly until they have been reviewed and addressed.
 
-If private reporting is not available for any reason, you may contact the maintainer directly if private contact information is available.
-
 Please include:
 
 - A clear description of the issue

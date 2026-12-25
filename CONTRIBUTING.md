@@ -109,6 +109,9 @@ runs `npm run check`. The hook tools install themselves on first use
 pre-commit downloads if they aren't installed), so the first commit is slow.
 The hooks are pinned to commits. Dependabot opens a weekly pull request when
 they have new releases; `pre-commit autoupdate --freeze` updates them by hand.
+zizmor's version is also in `.github/workflows/actionlint.yml`, which
+Dependabot doesn't update: raise it in the same pull request, or
+`build.test.js` fails.
 
 Press <kbd>F5</kbd> in VS Code to build the bundle and launch an Extension
 Development Host with this repo loaded as the test workspace. The same checks
@@ -148,6 +151,9 @@ current stable. The first run downloads each version into `.vscode-test/`
 ```sh
 npm run test:integration -- --label minimum   # or: --label stable
 ```
+
+Sanity runs both on Linux. On Windows it runs current stable, and the unit
+tests (the `windows` job).
 
 To debug them, pick **Extension Tests** in the Run and Debug view. With the
 [Extension Test Runner](https://marketplace.visualstudio.com/items?itemName=ms-vscode.extension-test-runner)
@@ -215,7 +221,8 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    For now the Marketplace is published to by hand: while the `release`
    environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` variables aren't set,
    the workflow skips the Marketplace with a warning, so upload the package
-   from the GitHub release to the Marketplace yourself.
+   from the GitHub release to the Marketplace yourself. The run is green all
+   the same; the summary on its page says which stores got the release.
    To let the workflow publish there, sign it in with Microsoft Entra ID
    (no stored secret; the Marketplace's personal access tokens stopped
    working on 2026-12-01):
@@ -234,4 +241,5 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
 
 ## Questions
 
-Open an issue if you're unsure about a change.
+Ask in [Discussions](https://github.com/sighanse/otterscript-vscode/discussions)
+if you're unsure about a change.
