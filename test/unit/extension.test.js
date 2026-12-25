@@ -193,6 +193,31 @@ describe("activate", () => {
     fire("close", makeDocument("", { uri: "file:///notes.txt", languageId: "plaintext" }));
   });
 
+  it("checks calls of other files' modules once they're read, and again when a module changes", async (t) => {
+    const caller = makeDocument("call Shared(Nmae: 1);", { uri: "file:///caller.otter" });
+    const unrelated = makeDocument("module Own {\n}\ncall Own;", { uri: "file:///unrelated.otter" });
+    const fake = useWorkspace({ files: { "file:///lib.otter": "module Shared<$Name> {\n}" }, open: [caller, unrelated] });
+    t.after(fake.restore);
+    const { codes, diagnostics } = activateWith(t);
+    assert.deepEqual(codes(caller), [], "not read yet");
+    await settle();
+    await settle();
+    assert.deepEqual(codes(caller), ["unknown-argument"]);
+
+    diagnostics.delete(unrelated.uri);
+    fire("save", makeDocument("module Shared<$Nmae> {\n}", { uri: "file:///lib.otter", version: 2 }));
+    assert.deepEqual(codes(caller), [], "the parameter has that name now");
+    assert.equal(diagnostics.has(unrelated.uri), false, "a file without such calls isn't checked again");
+  });
+
+  it("reads no files when every module called is in its own file", async (t) => {
+    const fake = useWorkspace({ files: { "file:///lib.otter": "module Shared {\n}" }, open: [makeDocument("module Own {\n}\ncall Own;")] });
+    t.after(fake.restore);
+    activateWith(t);
+    await settle();
+    assert.deepEqual(fake.reads, []);
+  });
+
   it("applies changed settings to the providers, and re-checks open documents when the rules change", async (t) => {
     const document = makeDocument(WITH_WARNING);
     const fake = useWorkspace({ open: [document] });

@@ -31,6 +31,7 @@ const {
   createUnknownArgumentFix,
   createUnknownDirectiveFix,
   createUnknownFunctionFix,
+  createUnknownModuleFix,
   createUnknownNamespaceFix,
   createUnknownOperationFix,
   nearestNamespace,
@@ -552,6 +553,44 @@ describe("refreshing diagnostics", () => {
     } finally {
       disk.restore();
     }
+  });
+});
+
+describe("quick fixes for module calls", () => {
+  const DEPLOY = "module Deploy<$Server, $Port, $Mode = 1>\n{\n}\n";
+  /**
+   * The text after the first fix for the first diagnostic with `code`, or null.
+   *
+   * @param {(document: any, diagnostic: any, modules?: any[]) => any} factory
+   * @param {string} code
+   * @param {string} source
+   * @returns {string | null}
+   */
+  const fixed = (factory, code, source) => {
+    const document = makeDocument(source);
+    const diagnostic = diagnose(document).find((d) => d.code.value === code);
+    assert.ok(diagnostic, `no ${code}`);
+    const fix = factory(document, diagnostic);
+    if (!fix) return null;
+    assert.equal(fix.isPreferred, false, "a guess, or values to fill in");
+    let text = source;
+    for (const [op, , where, newText] of [...fix.edit.edits].reverse()) {
+      const range = op === "insert" ? { start: where, end: where } : where;
+      text = text.slice(0, document.offsetAt(range.start)) + newText + text.slice(document.offsetAt(range.end));
+    }
+    return text.slice(DEPLOY.length);
+  };
+
+  it("corrects a module's name and an argument's", () => {
+    assert.equal(fixed(createUnknownModuleFix, "unknown-module", `${DEPLOY}call Deplyo(Server: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Sever: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Server: a, Port: 1, Colour: 2);`), null);
+  });
+
+  it("adds the missing arguments, with parentheses when the call has none", () => {
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy;`), "call Deploy(Server: , Port: );");
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy();`), "call Deploy(Server: , Port: );");
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy\n(\n    Server: a\n);`), "call Deploy\n(\n    Server: a,\n    Port: \n);");
   });
 });
 

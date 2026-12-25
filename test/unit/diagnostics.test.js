@@ -504,6 +504,111 @@ describe("updateDiagnostics — masking & cross-line state", () => {
 // unknown "Namespace::" qualifier
 // ============================================================
 
+describe("module calls", () => {
+  const DEPLOY = "module Deploy<$Server, $Port = 80, out $Result>\n{\n}\n";
+  let version = 1;
+  /**
+   * The module-call diagnostics, as `code severity [text] message`.
+   *
+   * @param {string} source
+   * @param {any} [modules] - What `listKnownModules` returns
+   * @param {string} [uri] - The document's
+   * @returns {string[]}
+   */
+  const callIssues = (source, modules = [], uri = "file:///calls.otter") => {
+    const document = makeDocument(source, { uri, version: version++ });
+    /** @type {any[]} */
+    let issues = [];
+    updateDiagnostics(document, /** @type {any} */ ({ set: (/** @type {any} */ _uri, /** @type {any[]} */ found) => { issues = found; } }), ctx, () => modules);
+    return issues
+      .filter((d) => ["unknown-module", "unknown-argument", "missing-required-argument"].includes(getDiagnosticCode(d)))
+      .map((d) => `${getDiagnosticCode(d)} ${d.severity} [${document.getText(d.range)}] ${d.message}`);
+  };
+  /**
+   * A module of another workspace file.
+   *
+   * @param {string} name
+   * @param {any[] | null} [params]
+   */
+  const elsewhere = (name, params = []) => ({ name, params, uri: { toString: () => "file:///lib.otter" }, range: null });
+
+  it("accepts a call that matches the declaration, in any case and order", () => {
+    assert.deepEqual(callIssues(`${DEPLOY}call Deploy(Server: a);\ncall deploy(port: 1, SERVER: "b", Result => $r);\ncall Deploy($x);`), []);
+    assert.deepEqual(callIssues("module Plain\n{\n}\ncall Plain;\ncall Plain();"), []);
+  });
+
+  it("missing-required-argument: a parameter without a default, with or without parentheses", () => {
+    const [bare, empty, ...rest] = callIssues(`${DEPLOY}call Deploy;\ncall Deploy();`);
+    assert.match(bare, /^missing-required-argument .*\[Deploy\] The call of module 'Deploy' is missing its required argument 'Server'\.$/);
+    assert.equal(empty, bare);
+    assert.deepEqual(rest, []);
+    assert.equal(only(`${DEPLOY}call Deploy;`, "missing-required-argument")[0].severity, DiagnosticSeverity.Warning);
+  });
+
+  it("unknown-argument: any name the module doesn't declare, a typo counting as the parameter it looks like", () => {
+    const issues = callIssues(`${DEPLOY}call Deploy(Sever: a, Colour: b);`);
+    assert.equal(issues.length, 2, issues.join("\n"));
+    assert.match(issues[0], /\[Sever\] Module 'Deploy' has no parameter 'Sever'\. Did you mean 'Server'\?$/);
+    assert.match(issues[1], /\[Colour\] Module 'Deploy' has no parameter 'Colour'\.$/);
+    assert.equal(only(`${DEPLOY}call Deploy(Sever: a);`, "unknown-argument")[0].severity, DiagnosticSeverity.Warning);
+  });
+
+  it("unknown-module: only when a declared module has a similar name, as a hint", () => {
+    const [issue] = callIssues(`${DEPLOY}call Deplyo(Server: a);`);
+    assert.match(issue, /^unknown-module .*\[Deplyo\] No file in the workspace declares a module 'Deplyo'\. Did you mean 'Deploy'\?$/);
+    assert.equal(only(`${DEPLOY}call Deplyo;`, "unknown-module")[0].severity, DiagnosticSeverity.Hint);
+    assert.deepEqual(callIssues(`${DEPLOY}call SomethingElse(a: 1);`), []);
+    assert.deepEqual(callIssues("call Deplyo;"), [], "no module to compare it with");
+    assert.deepEqual(callIssues("module Deploy-Web1\n{\n}\ncall Deploy-Web2;"), [], "a numbered sibling is no typo");
+  });
+
+  it("checks calls of another file's module, once the workspace is indexed", () => {
+    const source = "call Remote(Nmae: 1);\ncall Remtoe(Name: 1);";
+    const remote = elsewhere("Remote", [{ name: "Name", sigil: "$", direction: "in", optional: false }]);
+    assert.equal(callIssues(source, [remote]).length, 2);
+    assert.deepEqual(callIssues(source, null), [], "not indexed yet");
+    assert.deepEqual(callIssues(source, []), [], "not declared in the workspace");
+  });
+
+  it("asks for the workspace's modules only when a call needs them", () => {
+    let asked = 0;
+    const check = (/** @type {string} */ source) => updateDiagnostics(makeDocument(source), /** @type {any} */ ({ set() {} }), ctx, () => { asked++; return []; });
+    check(`${DEPLOY}call Deploy(Server: a);\nLog-Information "call Other;";`);
+    assert.equal(asked, 0);
+    check(`${DEPLOY}call Other;`);
+    assert.equal(asked, 1);
+  });
+
+  it("goes by the file's own text, not by what the index still has of it", () => {
+    const source = "module Newer\n{\n}\ncall Olds;";
+    const old = elsewhere("Old");
+    assert.equal(callIssues(source, [old], "file:///main.otter").length, 1, "another file's module");
+    assert.deepEqual(callIssues(source, [old], old.uri.toString()), [], "its own, since renamed");
+  });
+
+  it("reports nothing it can't be sure of", () => {
+    for (const source of [
+      "call Raft::Deplyo;", // in a raft, which isn't in the workspace
+      "call Raft::Deploy;",
+      "module Deploy\n{\n}\ncall Deploy;", // declared twice, with other parameters
+      "Log-Information please call Deplyo;",
+      "# call Deplyo;\nLog-Information \"call Deplyo;\";",
+      "call Deploy(Sever: a", // not closed yet
+    ]) assert.deepEqual(callIssues(DEPLOY + source), [], source);
+    assert.deepEqual(callIssues("module Half<$A, B>\n{\n}\ncall Half(C: 1);"), [], "a parameter list it can't read");
+    assert.deepEqual(callIssues("call Twice(X: 1);", [elsewhere("Twice"), elsewhere("Twice")]), [], "declared in two files");
+  });
+
+  it("checks the calls in a template's tags, not the text it writes", () => {
+    assert.equal(callIssues("<%\nmodule Deploy\n{\n}\ncall Deplyo;\n%>\n{ call Deplyo; }").length, 1);
+  });
+
+  it("takes time in proportion to the number of calls", () => {
+    const source = `${DEPLOY}${"call Deploy(Server: $f(1, 2), Port: 3);\n".repeat(8000)}`;
+    assert.deepEqual(assertLinearTime(() => callIssues(source)), []);
+  });
+});
+
 describe("updateDiagnostics — unknown namespace", () => {
   /** @param {string} source */
   const namespaceIssues = (source) => only(source, "unknown-namespace");

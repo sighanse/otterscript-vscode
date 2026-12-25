@@ -1023,10 +1023,15 @@ function documentUsesTemplateTags(text) {
 }
 
 /**
- * @typedef {{ name: string, line: number, character: number }} ModuleDeclarationHit
+ * @typedef {{ name: string, line: number, character: number, params: ModuleParameter[] | null }} ModuleDeclarationHit
  *   `line` and `character` are 0-based; `character` is the column where the
- *   module name starts.
+ *   module name starts. `params` is null when the parameter list can't be
+ *   read in full (it's being typed, or is something this scanner doesn't
+ *   know), so that nothing is concluded from a list with gaps.
  */
+
+/** How many lines a module's `< ... >` parameter list may span. */
+const MODULE_HEADER_MAX_LINES = 50;
 
 /**
  * Finds every `module <Name>` declaration in a whole source string, ignoring
@@ -1047,15 +1052,17 @@ function findModuleDeclarations(text) {
   const tags = text.includes("<%") && documentUsesTemplateTags(text) ? createTemplateScanState() : null;
   /** @type {ModuleDeclarationHit[]} */
   const hits = [];
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r?\n/)
+    .map((line) => maskNonCodeSpans(tags ? maskOutsideTemplateTags(line, tags) : line, state));
 
   for (let line = 0; line < lines.length; line++) {
-    const masked = maskNonCodeSpans(tags ? maskOutsideTemplateTags(lines[line], tags) : lines[line], state);
+    const masked = lines[line];
     const match = MODULE_DECLARATION_REGEX.exec(masked);
     if (match) {
       const name = match[1];
       const character = masked.indexOf(name, match.index);
-      hits.push({ name, line, character });
+      const { params, complete } = parseModuleHeader(lines.slice(line, line + MODULE_HEADER_MAX_LINES + 1).join("\n"));
+      hits.push({ name, line, character, params: complete ? params : null });
     }
   }
 
@@ -1654,28 +1661,33 @@ function findOperationArgumentContext(maskedPrefix, maskedSuffix = "") {
 /**
  * The parameters of the module declared at the start of `maskedText` --
  * `module Name<in $path, in $count = 0, out $result>`, possibly over several
- * lines.
+ * lines -- and whether that is all of them (`complete`): the list has its `>`,
+ * and every part of it was a parameter.
  *
  * @param {string} maskedText - From the `module` line on, masked by
  *   {@link maskNonCodeSpans} (so a `>` or `,` in a default string is gone)
- * @returns {ModuleParameter[]}
+ * @returns {{ params: ModuleParameter[], complete: boolean }}
  */
-function parseModuleParameters(maskedText) {
+function parseModuleHeader(maskedText) {
   const header = MODULE_PARAMETER_LIST_OPEN_REGEX.exec(maskedText);
-  if (!header) return [];
+  if (!header) return { params: [], complete: true };
   // The parameters: split at the top-level commas up to the list's `>`, so a
   // default value's own commas (`in @tags = @($a, $b)`) stay inside it.
   /** @type {string[]} */
   const parts = [];
   let depth = 0;
   let start = header[0].length;
+  let complete = false;
   for (let i = start; i <= maskedText.length; i++) {
     const ch = maskedText[i];
     if (ch === "(" || ch === "[") depth++;
     else if ((ch === ")" || ch === "]") && depth > 0) depth--;
     else if (i === maskedText.length || (depth === 0 && (ch === "," || ch === ">"))) {
       parts.push(maskedText.slice(start, i));
-      if (ch !== ",") break;
+      if (ch !== ",") {
+        complete = ch === ">";
+        break;
+      }
       start = i + 1;
     }
   }
@@ -1683,11 +1695,26 @@ function parseModuleParameters(maskedText) {
   const params = [];
   for (const part of parts) {
     const match = /^\s*(?:(in|out|ref)\s+)?([$@%])(?:\{([^}]*)\}|([A-Za-z][\w-]*))\s*(=)?/i.exec(part);
-    if (!match) continue;
+    if (!match) {
+      // `<>` and a trailing comma leave a blank part, which is no parameter.
+      if (part.trim()) complete = false;
+      continue;
+    }
     const direction = /** @type {"in" | "out" | "ref"} */ ((match[1] ?? "in").toLowerCase());
     params.push({ name: (match[3] ?? match[4]).trim(), sigil: match[2], direction, optional: Boolean(match[5]) || direction === "out" });
   }
-  return params;
+  return { params, complete };
+}
+
+/**
+ * The parameters of the module declared at the start of `maskedText`, as far
+ * as they can be read (see {@link parseModuleHeader}).
+ *
+ * @param {string} maskedText
+ * @returns {ModuleParameter[]}
+ */
+function parseModuleParameters(maskedText) {
+  return parseModuleHeader(maskedText).params;
 }
 
 // ============================================================
@@ -1731,6 +1758,7 @@ module.exports = {
   findOperationArgumentContext,
   ARGUMENT_NAME_REGEX,
   parseModuleParameters,
+  MODULE_HEADER_MAX_LINES,
 
   // -- Argument helpers
   getActiveParameterIndex,

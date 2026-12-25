@@ -41,11 +41,16 @@ function matchesQuery(name, query) {
  *   indexModuleFile: (uri: vscode.Uri) => Promise<void>,
  *   removeModuleIndexEntry: (uri: vscode.Uri) => void,
  *   listModules: import("../document-index").ListWorkspaceModules,
+ *   listKnownModules: import("../document-index").ListKnownModules,
+ *   onModulesChanged: (listener: () => void) => void,
  *   listFiles: () => Promise<vscode.Uri[]>
  * }} The index operations extension.js calls on document events;
  *   `listModules` for the cross-file module features (completion, hover and
- *   signature help on `call`, Go to Definition, Rename, Find References), and
- *   `listFiles` for module Rename and Find References across files
+ *   signature help on `call`, Go to Definition, Rename, Find References),
+ *   `listKnownModules` for the diagnostics, which can't wait for it, with
+ *   `onModulesChanged` (one listener) to run them again: when the index has
+ *   been built, and after that whenever a module is added, removed or renamed
+ *   or its parameters change; and `listFiles` for module Rename and Find References across files
  */
 function registerWorkspaceSymbols(settings) {
   // ============================================================
@@ -58,9 +63,10 @@ function registerWorkspaceSymbols(settings) {
   //
   // The index is built lazily: activation does NO disk I/O for it. The first
   // use -- Ctrl+T, or a cross-file module feature (Go to Definition, Rename,
-  // Find References, hover, completion and signature help on `call`) --
-  // triggers the one-time scan; the watcher then keeps it current. Workspaces
-  // that never use them never pay for it.
+  // Find References, hover, completion and signature help on `call`), or the
+  // check of a file that calls a module it doesn't declare -- triggers the
+  // one-time scan; the watcher then keeps it current. Workspaces that never
+  // use them never pay for it.
   //
   // `otterscript.workspaceSymbols.enable` turns off only the Ctrl+T provider;
   // the cross-file module features keep the index.
@@ -84,12 +90,33 @@ function registerWorkspaceSymbols(settings) {
   const WORKSPACE_SCAN_CONCURRENCY = 20;
 
   /**
-   * @typedef {{ uri: vscode.Uri, symbols: { name: string, range: vscode.Range }[] }} ModuleIndexEntry
+   * @typedef {{ uri: vscode.Uri, symbols: Omit<import("../document-index").WorkspaceModule, "uri">[] }} ModuleIndexEntry
    */
   /** @type {Map<string, ModuleIndexEntry>} keyed by uri.toString() */
   const workspaceModuleIndex = new Map();
   /** @type {Map<string, ReturnType<typeof setTimeout>>} */
   const workspaceIndexTimers = new Map();
+  /** Whether the index has been built, so that it holds every file. */
+  let indexBuilt = false;
+  /** Told when the modules a `call` can find change. */
+  let modulesChanged = () => {};
+
+  /**
+   * Replaces one file's entry (removes it when it has no modules), and says so
+   * when that changes what a `call` finds: not when a module only moved.
+   *
+   * @param {vscode.Uri} uri
+   * @param {ModuleIndexEntry["symbols"]} symbols
+   * @returns {void}
+   */
+  function replaceEntry(uri, symbols) {
+    const key = uri.toString();
+    const callable = (/** @type {ModuleIndexEntry["symbols"]} */ list) => JSON.stringify(list.map(({ name, params }) => [name, params]));
+    const changed = callable(workspaceModuleIndex.get(key)?.symbols ?? []) !== callable(symbols);
+    if (symbols.length > 0) workspaceModuleIndex.set(key, { uri, symbols });
+    else workspaceModuleIndex.delete(key);
+    if (changed && indexBuilt) modulesChanged();
+  }
 
   /**
    * Applies (or clears, when it declares no modules) one file's module-index
@@ -106,13 +133,9 @@ function registerWorkspaceSymbols(settings) {
       range: new vscode.Range(
         hit.line, hit.character, hit.line, hit.character + hit.name.length
       ),
+      params: hit.params,
     }));
-
-    if (symbols.length > 0) {
-      workspaceModuleIndex.set(uri.toString(), { uri, symbols });
-    } else {
-      workspaceModuleIndex.delete(uri.toString());
-    }
+    replaceEntry(uri, symbols);
   }
 
   /**
@@ -126,12 +149,12 @@ function registerWorkspaceSymbols(settings) {
     if (!isIndexed(uri)) return;
     try {
       const text = await readWorkspaceText(uri);
-      if (text === undefined) workspaceModuleIndex.delete(uri.toString());
+      if (text === undefined) replaceEntry(uri, []);
       else setModuleIndexEntry(uri, text);
     } catch (err) {
       // Gone or unreadable -- drop it.
       log.debug(`Left ${vscode.workspace.asRelativePath(uri)} out of the module index:`, err);
-      workspaceModuleIndex.delete(uri.toString());
+      replaceEntry(uri, []);
     }
   }
 
@@ -142,6 +165,7 @@ function registerWorkspaceSymbols(settings) {
    */
   async function rebuildWorkspaceModuleIndex() {
     const started = performance.now();
+    indexBuilt = false;
     workspaceModuleIndex.clear();
 
     const files = await vscode.workspace.findFiles(
@@ -162,6 +186,8 @@ function registerWorkspaceSymbols(settings) {
       `Workspace module index: ${moduleCount} module(s) in ${workspaceModuleIndex.size} file(s) ` +
       `(${files.length} on disk) in ${Math.round(performance.now() - started)} ms`
     );
+    indexBuilt = true;
+    modulesChanged();
   }
 
   // Lazily-built index. `null` until the first query kicks off
@@ -223,7 +249,7 @@ function registerWorkspaceSymbols(settings) {
     void indexModuleFile(uri);
   });
   otterFileWatcher.onDidDelete(uri => {
-    workspaceModuleIndex.delete(uri.toString());
+    replaceEntry(uri, []);
     clearTimerForUri(workspaceIndexTimers, uri);
   });
   otterFileWatcher.onDidChange(uri => {
@@ -252,7 +278,28 @@ function registerWorkspaceSymbols(settings) {
    */
   async function listModules() {
     await ensureWorkspaceIndex();
-    return [...workspaceModuleIndex.values()].flatMap(({ uri, symbols }) => symbols.map(({ name, range }) => ({ name, uri, range })));
+    return indexedModules();
+  }
+
+  /**
+   * Every module in the index as it is now.
+   *
+   * @returns {import("../document-index").WorkspaceModule[]}
+   */
+  function indexedModules() {
+    return [...workspaceModuleIndex.values()].flatMap(({ uri, symbols }) => symbols.map((symbol) => ({ ...symbol, uri })));
+  }
+
+  /**
+   * Every module declared in the workspace, or null while the index hasn't
+   * been built: this starts that, and `onModulesChanged`'s listener hears when it's done.
+   *
+   * @returns {import("../document-index").WorkspaceModule[] | null}
+   */
+  function listKnownModules() {
+    if (indexBuilt) return indexedModules();
+    void ensureWorkspaceIndex();
+    return null;
   }
 
   /**
@@ -283,8 +330,10 @@ function registerWorkspaceSymbols(settings) {
     ],
     setModuleIndexEntry,
     indexModuleFile,
-    removeModuleIndexEntry: (uri) => { workspaceModuleIndex.delete(uri.toString()); },
+    removeModuleIndexEntry: (uri) => replaceEntry(uri, []),
     listModules,
+    listKnownModules,
+    onModulesChanged: (listener) => { modulesChanged = listener; },
     listFiles,
   };
 }

@@ -32,7 +32,7 @@ const {
 /** Completion on, every product. */
 const settings = { completionEnabled: true, product: "any" };
 /** One module declared in another workspace file. */
-const listWorkspaceModules = async () => [{ name: "Elsewhere", uri: /** @type {any} */ ({ toString: () => "file:///other.otter" }), range: /** @type {any} */ (null) }];
+const listWorkspaceModules = async () => [{ name: "Elsewhere", uri: /** @type {any} */ ({ toString: () => "file:///other.otter" }), range: /** @type {any} */ (null), params: [] }];
 
 /**
  * `source` without its `|`, as a document, and the position of the `|`.
@@ -214,7 +214,7 @@ describe("moduleItems", () => {
     /** @type {any[]} */
     const items = await moduleItems(document, EMPTY, async () => [
       ...(await listWorkspaceModules()),
-      { name: "Remote", uri: /** @type {any} */ ({ toString: () => "file:///lib/remote.otter" }), range: /** @type {any} */ (null) },
+      { name: "Remote", uri: /** @type {any} */ ({ toString: () => "file:///lib/remote.otter" }), range: /** @type {any} */ (null), params: [] },
     ]);
     assert.deepEqual(items.map((item) => [labelOf(item), item.label.description]), [
       ["Deploy", "this file"],

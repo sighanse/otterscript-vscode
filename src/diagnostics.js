@@ -7,7 +7,7 @@
  * `$`, symbol balance, unknown functions, operations and namespaces, `if`
  * condition operators, `for` loops, and (in a text template) the `<% %>` tag
  * checks. Over the whole masked document afterwards: duplicate map keys and
- * modules, argument counts and names, `with` directives and `await` tokens,
+ * modules, module calls, argument counts and names, `with` directives and `await` tokens,
  * and the Adaptive Card checks (adaptivecard.js). {@link DIAGNOSTIC_CODES}
  * lists every code emitted.
  */
@@ -51,7 +51,7 @@ const {
 } = require("./scanner");
 const { findAdaptiveCardDiagnostics } = require("./adaptivecard");
 const { findTemplateJsonProblem } = require("./json-check");
-const { getModuleCallReferencesByName, getModuleDeclarations, getVariableIndex } = require("./document-index");
+const { callsOtherModules, findCalledModules, getVariableIndex, listModuleNames } = require("./document-index");
 
 /**
  * The kind of function each call sigil calls, for messages and the
@@ -350,8 +350,7 @@ const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/;
 function variablesReadElsewhere(document, text) {
   if (VARIABLE_READER_FUNCTION_REGEX.test(text) || VARIABLE_READER_OPERATION_REGEX.test(text)) return true;
   if (RAFT_MODULE_CALL_REGEX.test(text)) return true;
-  const declared = new Set(getModuleDeclarations(document).map((m) => m.name.toLowerCase()));
-  return [...getModuleCallReferencesByName(document).keys()].some((name) => !declared.has(name));
+  return callsOtherModules(document);
 }
 
 /**
@@ -578,8 +577,9 @@ function parseCallArguments(maskedText, text, open, calls = findTopLevelCommas(m
 }
 
 /**
- * What's wrong with an operation call's argument names, by its documented
- * arguments (see `operationArguments`): the named arguments that look like a
+ * What's wrong with a call's argument names, by the arguments the operation
+ * is documented with (see `operationArguments`) or the module declares: the
+ * named arguments that look like a
  * typo of a documented one (`Fomr:` for `From:`) -- only those, as an
  * operation may accept aliases the reference doesn't list -- and the
  * required arguments left out. A misspelt argument counts as its suggestion,
@@ -590,10 +590,11 @@ function parseCallArguments(maskedText, text, open, calls = findTopLevelCommas(m
  * @param {string} name
  * @param {string | null} namespace
  * @param {{ named: { name: string, start: number }[], positional: boolean }} call - From {@link parseCallArguments}
+ * @param {{ name: string, required: boolean }[] | null} [params] - A module's
+ *   parameters (default: the operation's documented arguments)
  * @returns {{ typos: { name: string, start: number, suggestion: string }[], missing: string[] } | null}
  */
-function findArgumentProblems(name, namespace, call) {
-  const params = operationArguments(name, namespace);
+function findArgumentProblems(name, namespace, call, params = operationArguments(name, namespace)) {
   if (!params) return null;
   const known = params.map((p) => p.name);
   const lowerKnown = new Set(known.map((n) => n.toLowerCase()));
@@ -664,8 +665,119 @@ function findOperationArgumentDiagnosticsFromMasked(document, maskedText, text =
     const { missing } = problems;
     if (missing.length) {
       hint(start, name.length,
-        `'${name}' is missing its required argument${missing.length === 1 ? "" : "s"} ${missing.map((m) => `'${m}'`).join(", ")}.`,
+        missingArgumentMessage(`'${name}'`, missing),
         "missing-required-argument");
+    }
+  }
+  return issues;
+}
+
+/**
+ * How a missing required argument is reported, for an operation and a module.
+ *
+ * @param {string} callee - As the message shows it
+ * @param {string[]} missing
+ * @returns {string}
+ */
+function missingArgumentMessage(callee, missing) {
+  return `${callee} is missing its required argument${missing.length === 1 ? "" : "s"} ${missing.map((m) => `'${m}'`).join(", ")}.`;
+}
+
+/** A `call`, with the raft (group 1) and the module (group 2). */
+const MODULE_CALL_REGEX = /(?<![$@%\w-])call\s+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/g;
+
+/**
+ * The module's name closest to `name`, when `name` looks like a typo of it.
+ * Not one that differs only in its numbers: `Deploy-Web2` next to a
+ * `Deploy-Web1` is a module of its own, not a slip.
+ *
+ * @param {string} name
+ * @param {string[]} candidates
+ * @returns {string | undefined}
+ */
+function closestModule(name, candidates) {
+  const withoutDigits = (/** @type {string} */ s) => s.toLowerCase().replace(/\d+/g, "");
+  return closestMatch(name, candidates.filter((candidate) => withoutDigits(candidate) !== withoutDigits(name)));
+}
+
+/**
+ * A module's parameters as {@link findArgumentProblems} takes them.
+ *
+ * @param {import("./scanner").ModuleParameter[]} params
+ * @returns {{ name: string, required: boolean }[]}
+ */
+function moduleArguments(params) {
+  return params.map((p) => ({ name: p.name, required: !p.optional }));
+}
+
+/**
+ * The checks of a `call`:
+ * - `unknown-module`, a hint: no file declares the module, but there is one
+ *   with a similar name. Only then, and only a hint, as the module may be in a
+ *   raft that isn't in the workspace.
+ * - `missing-required-argument` and `unknown-argument`, warnings: the call
+ *   doesn't match the module's declaration, which, unlike an operation's
+ *   documentation, lists all it takes.
+ *
+ * Nothing is reported for a module of a named raft (`call Raft::Name`), one
+ * declared more than once, or, until the workspace is indexed, one of another
+ * file.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} maskedText - The document with strings and comments
+ *   blanked, offsets unchanged
+ * @param {string} text - The document's text
+ * @param {ListKnownModules} listKnownModules
+ * @returns {vscode.Diagnostic[]}
+ */
+function findModuleCallDiagnostics(document, maskedText, text, listKnownModules) {
+  /** @type {vscode.Diagnostic[]} */
+  const issues = [];
+  const moduleCalls = [];
+  for (const match of maskedText.matchAll(MODULE_CALL_REGEX)) {
+    const [whole, raft, name] = match;
+    const end = /** @type {number} */ (match.index) + whole.length;
+    // `call` in an unquoted argument (`Log-Information please call Bob;`).
+    if (raft || !isStatementStart(maskedText, /** @type {number} */ (match.index))) continue;
+    const next = /^\s*([(;])/.exec(maskedText.slice(end, end + 200));
+    moduleCalls.push({ name, start: end - name.length, open: next?.[1] === "(" ? end + next[0].length - 1 : -1, bare: next?.[1] === ";" });
+  }
+  if (moduleCalls.length === 0) return issues;
+
+  // Asked for only when needed: the first time, this has the workspace read.
+  const known = callsOtherModules(document) ? listKnownModules() : [];
+  const calls = findTopLevelCommas(maskedText, moduleCalls.filter((c) => c.open !== -1).map((c) => c.open), OPERATION_ARGUMENT_NESTING);
+  /** @type {string[] | undefined} */
+  let names;
+
+  for (const { name, start, open, bare } of moduleCalls) {
+    const modules = findCalledModules(document, name, known ?? []);
+    if (modules.length === 0) {
+      if (!known) continue;
+      names ??= listModuleNames(document, known);
+      const suggestion = closestModule(name, names);
+      if (suggestion) {
+        issues.push(offsetDiagnostic(document, start, start + name.length,
+          `No file in the workspace declares a module '${name}'. Did you mean '${suggestion}'?`,
+          vscode.DiagnosticSeverity.Hint, "unknown-module"));
+      }
+      continue;
+    }
+    const [{ params }] = modules;
+    if (modules.length > 1 || !params) continue;
+    const call = bare ? { named: [], positional: false } : calls && open !== -1 ? parseCallArguments(maskedText, text, open, calls) : null;
+    const problems = call && findArgumentProblems(name, null, call, moduleArguments(params));
+    if (!call || !problems) continue;
+    for (const argument of call.named) {
+      if (params.some((p) => p.name.toLowerCase() === argument.name.toLowerCase())) continue;
+      const typo = problems.typos.find((t) => t.start === argument.start);
+      issues.push(offsetDiagnostic(document, argument.start, argument.start + argument.name.length,
+        `Module '${name}' has no parameter '${argument.name}'.${typo ? ` Did you mean '${typo.suggestion}'?` : ""}`,
+        vscode.DiagnosticSeverity.Warning, "unknown-argument"));
+    }
+    if (problems.missing.length) {
+      issues.push(offsetDiagnostic(document, start, start + name.length, missingArgumentMessage(`The call of module '${name}'`, problems.missing),
+        vscode.DiagnosticSeverity.Warning, "missing-required-argument"));
     }
   }
   return issues;
@@ -730,6 +842,8 @@ function createUnbalancedDiagnostic(count, lastPos, openChar, closeChar, name, d
  *   version the target host supports
  */
 
+/** @typedef {import("./document-index").ListKnownModules} ListKnownModules */
+
 /**
  * Every diagnostic code this extension emits. Each one can be switched off or
  * re-ranked via the `otterscript.diagnostics.rules` setting, whose schema in
@@ -745,6 +859,7 @@ const DIAGNOSTIC_CODES = Object.freeze([
   "incorrect-for-usage",
   "duplicate-map-key",
   "duplicate-module",
+  "unknown-module",
   "unused-variable",
   // -- Unknown names & arity
   "unknown-scalar-function",
@@ -1071,9 +1186,11 @@ function findIfConditionEnd(line) {
  * @param {vscode.TextDocument} document - Document to analyze
  * @param {vscode.DiagnosticCollection} collection - Target diagnostics collection
  * @param {DiagnosticsContext} ctx - The settings the checks read
+ * @param {ListKnownModules} [listKnownModules] - (default: no other file
+ *   declares any)
  * @returns {void}
  */
-function updateDiagnostics(document, collection, ctx) {
+function updateDiagnostics(document, collection, ctx, listKnownModules = () => []) {
   if (document.languageId !== "otterscript" || isReadOnlyView(document)) return;
 
   const file = vscode.workspace.asRelativePath(document.uri);
@@ -1081,7 +1198,7 @@ function updateDiagnostics(document, collection, ctx) {
   /** @type {vscode.Diagnostic[]} */
   let issues;
   try {
-    issues = findDocumentDiagnostics(document, ctx);
+    issues = findDocumentDiagnostics(document, ctx, listKnownModules);
   } catch (err) {
     log.error(`Diagnostics failed for ${file}; its last ones are kept:`, err);
     return;
@@ -1096,9 +1213,10 @@ function updateDiagnostics(document, collection, ctx) {
  *
  * @param {vscode.TextDocument} document - Document to analyze
  * @param {DiagnosticsContext} ctx - The settings the checks read
+ * @param {ListKnownModules} listKnownModules
  * @returns {vscode.Diagnostic[]}
  */
-function findDocumentDiagnostics(document, ctx) {
+function findDocumentDiagnostics(document, ctx, listKnownModules) {
   const text = document.getText();
 
   const { diagnosticRules, adaptiveCardMaxVersion } = ctx;
@@ -1341,7 +1459,7 @@ function findDocumentDiagnostics(document, ctx) {
     ));
   }
 
-  // -- Duplicate map keys and modules, argument checks, `with` directives and
+  // -- Duplicate map keys and modules, module calls, argument checks, `with` directives and
   //    `await` tokens, and (template-aware documents only) content-triggered
   //    Adaptive Card checks. Isolated in its own try/catch:
   //    these run over the whole joined document rather than per-line like
@@ -1353,6 +1471,7 @@ function findDocumentDiagnostics(document, ctx) {
     issues.push(...findArgumentCountDiagnosticsFromMasked(document, joinedMasked, text));
     issues.push(...findOperationArgumentDiagnosticsFromMasked(document, joinedMasked, text));
     issues.push(...findDuplicateModuleDiagnostics(document, maskedLines));
+    issues.push(...findModuleCallDiagnostics(document, joinedMasked, text, listKnownModules));
     issues.push(...findExecutionDirectiveDiagnostics(document, joinedMasked, text));
     issues.push(...findUnusedVariableDiagnostics(document, text));
     if (templateAware) {
@@ -1397,11 +1516,13 @@ function linkDiagnosticCodes(issues) {
 module.exports = {
   DIAGNOSTIC_CODES,
   applyDiagnosticRules,
+  closestModule,
   checkMissingDollar,
   createUnbalancedDiagnostic,
   findDuplicateMapKeyDiagnosticsFromMasked,
   findArgumentProblems,
   getDiagnosticCode,
+  moduleArguments,
   parseCallArguments,
   updateDiagnostics,
 };

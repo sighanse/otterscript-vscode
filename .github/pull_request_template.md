@@ -11,6 +11,7 @@
 - [ ] Signature help
 - [ ] Snippets
 - [ ] Diagnostics
+- [ ] Formatting
 - [ ] Navigation (definition / references / symbols)
 - [ ] Language Data (src/language-data.js)
 - [ ] Tests
@@ -31,7 +32,7 @@
 <!--- Extension Host (F5) smoke testing and your VS Code version. -->
 
 - [ ] `npm run check` passes
-- [ ] `npm run test:integration` passes (provider behavior: hover, completion, diagnostics, quick fixes, navigation)
+- [ ] `npm run test:integration` passes (provider behavior: hover, completion, diagnostics, quick fixes, navigation, formatting)
 - [ ] `CHANGELOG.md` `[Unreleased]` updated (user-visible changes only)
 
 ## Screenshots (if appropriate)

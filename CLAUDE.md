@@ -9,8 +9,8 @@ read it before changing code.
 
 A VS Code extension for Inedo's OtterScript (ProGet, Otter, BuildMaster):
 syntax highlighting, completion, hover, signature help, inlay hints,
-diagnostics with quick fixes, and navigation. Plain JavaScript (CommonJS)
-type-checked from JSDoc, bundled by esbuild (`scripts/build.js`) twice:
+diagnostics with quick fixes, formatting, and navigation. Plain JavaScript
+(CommonJS) type-checked from JSDoc, bundled by esbuild (`scripts/build.js`) twice:
 `dist/extension.js` for the desktop and `dist/web/extension.js` for VS Code
 for the Web (vscode.dev, github.dev).
 
@@ -90,6 +90,13 @@ for the Web (vscode.dev, github.dev).
   generator keeps each page's path from Inedo's reference archives; never
   build these URLs from names, which don't match the pages
   (`DotNet::Build` is `dotnet/dotnet-build`).
+- A `call` is checked against the module's declaration in the workspace. A
+  module may also live only on the server, so one that isn't found is no
+  problem in itself (`unknown-module` needs a similar name), and neither is
+  anything while the workspace index is still being built (`listKnownModules`
+  returns `null`).
+- The formatter corrects indentation only. It leaves alone lines that start
+  inside a string, text templates and scripts with unmatched brackets.
 - Not yet known (open questions to ProGet): whether a module reads its
   caller's variables. `unused-variable` therefore checks nothing in a file
   that calls a module declared elsewhere, reads variables by name or runs

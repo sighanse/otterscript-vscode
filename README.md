@@ -96,6 +96,7 @@ when no folder is open).
 | `incorrect-for-usage` | `for` used as a loop (use `foreach`) |
 | `duplicate-map-key` | The same key twice in a `%(...)` map |
 | `duplicate-module` | Two modules with the same name in one file |
+| `unknown-module` | `call` of a module that no file in the workspace declares, when one has a similar name, e.g. `call Deplyo` with a module `Deploy` (a hint) |
 | `unused-variable` | A variable the file assigns but never reads, shown faded (see below) |
 | `unknown-scalar-function` | Unknown `$Name(...)` function |
 | `unknown-vector-function` | Unknown `@Name(...)` function |
@@ -104,8 +105,8 @@ when no folder is open).
 | `unknown-namespace` | Unknown `Namespace::` prefix |
 | `too-many-arguments` | More arguments than the function accepts |
 | `too-few-arguments` | Fewer arguments than the function requires |
-| `missing-required-argument` | Operation call without a required argument, e.g. `Copy-Files` without `To` (a hint) |
-| `unknown-argument` | Operation argument name that looks like a typo of a documented one, e.g. `Fomr:` in `Copy-Files` (a hint) |
+| `missing-required-argument` | Operation call without a required argument, e.g. `Copy-Files` without `To` (a hint), or module call without a parameter that has no default (a warning) |
+| `unknown-argument` | Operation argument name that looks like a typo of a documented one, e.g. `Fomr:` in `Copy-Files` (a hint), or any argument the called module doesn't declare (a warning) |
 | `unknown-with-directive` | `with` directive that doesn't exist, e.g. `retyr=3` |
 | `invalid-with-directive-value` | `with` directive value it doesn't take, e.g. `executionPolicy=sometimes`, or a missing one |
 | `unknown-await-token` | `await name;` with no `with async=name` block in the file (a hint) |
@@ -125,6 +126,10 @@ when no folder is open).
 | `adaptivecard-duplicate-id` | `"id"` that another element in the card already has |
 | `adaptivecard-content-type` | Teams message attachment without the Adaptive Card `"contentType"` |
 | `adaptivecard-webhook-submit` | `Action.Submit` in a Teams message (webhooks don't support it) |
+
+Module calls are checked against the module's declaration in the same file or
+another `.otter` or `.oscript` file in the workspace. Calls that name a raft
+(`call Raft::Name`), and modules declared more than once, aren't checked.
 
 `unused-variable` leaves out global variables, module parameters, `foreach`
 loop variables and the product's own variables. It checks nothing in a file

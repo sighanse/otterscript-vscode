@@ -293,4 +293,18 @@ describe("quick fixes", () => {
     assert.equal(document.lineAt(2).text, '  "text": $ToJson($title)');
     assert.equal((await refreshDiagnostics(document)).length, 0);
   });
+
+  it("checks calls of another file's module, with a fix for each problem", async () => {
+    const document = await openContent("call Geret(name: a);\ncall Greet(nmae: a);\ncall Greet;\n");
+    // They come once the workspace's modules have been read.
+    const found = await waitFor(() => {
+      const diagnostics = otterDiagnostics(document);
+      return diagnostics.length >= 3 && diagnostics;
+    }, "the module-call diagnostics");
+    assert.deepEqual(found.map(codeOf).sort(), ["missing-required-argument", "unknown-argument", "unknown-module"]);
+    for (const [code, title] of [["unknown-module", "Change to 'Greet'"], ["unknown-argument", "Change to 'name'"], ["missing-required-argument", "name"]]) {
+      const titles = (await quickFixes(document, /** @type {vscode.Diagnostic} */ (found.find((d) => codeOf(d) === code)))).map((a) => a.title);
+      assert.ok(titles.some((t) => t.includes(title)), `${code}: ${titles.join(", ")}`);
+    }
+  });
 });

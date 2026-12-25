@@ -15,7 +15,7 @@ labels: enhancement
 <!--- What would you like to happen? -->
 
 ### Area
-<!--- E.g. grammar, completion, hover, signature help, diagnostics, snippets, navigation -->
+<!--- E.g. grammar, completion, hover, signature help, diagnostics, snippets, formatting, navigation -->
 
 ## Alternatives considered
 <!--- Other approaches you thought about, and why they fall short -->

@@ -16,7 +16,7 @@ labels: bug
 3.
 
 ### Area
-<!---  E.g. grammar, completion, hover, snippets, diagnostics -->
+<!---  E.g. grammar, completion, hover, snippets, diagnostics, formatting -->
 
 ## Expected behavior
 <!--- Tell us what should happen -->

@@ -1,7 +1,7 @@
 {
   "name": "otterscript-vscode",
   "displayName": "OtterScript Language Extension",
-  "description": "OtterScript language support: syntax highlighting, IntelliSense (hover, completion, signature help), diagnostics with quick fixes, navigation, and snippets.",
+  "description": "OtterScript language support: syntax highlighting, IntelliSense (hover, completion, signature help), diagnostics with quick fixes, formatting, navigation, and snippets.",
   "publisher": "sighanse",
   "author": {
     "name": "Sigurd Hansen",
@@ -232,6 +232,17 @@
               ],
               "markdownDescription": "A `module` whose name another module in the same file already has."
             },
+            "unknown-module": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`call` of a module that no `.otter` or `.oscript` file in the workspace declares, when one has a similar name. A hint by default: the module may be in a raft that isn't in the workspace."
+            },
             "unused-variable": {
               "type": "string",
               "enum": [
@@ -329,7 +340,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "An operation call without one of its required arguments, such as `Copy-Files` without `To`. A hint by default: an operation may accept argument names Inedo's reference doesn't list."
+              "markdownDescription": "An operation call without one of its required arguments, such as `Copy-Files` without `To`. A hint by default: an operation may accept argument names Inedo's reference doesn't list. For a module call, a parameter without a default value, as a warning."
             },
             "unknown-argument": {
               "type": "string",
@@ -340,7 +351,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "An operation argument name that looks like a typo of a documented one, such as `Fomr:` in `Copy-Files`. A hint by default: an operation may accept argument names Inedo's reference doesn't list."
+              "markdownDescription": "An operation argument name that looks like a typo of a documented one, such as `Fomr:` in `Copy-Files`. A hint by default: an operation may accept argument names Inedo's reference doesn't list. For a module call, any argument the module doesn't declare, as a warning."
             },
             "unknown-with-directive": {
               "type": "string",

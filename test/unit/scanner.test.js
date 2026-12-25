@@ -450,13 +450,22 @@ describe("findModuleDeclarations", () => {
       "}",
     ].join("\n");
     assert.deepEqual(findModuleDeclarations(text), [
-      { name: "DeployApp", line: 1, character: 7 },
-      { name: "Indented-One", line: 4, character: 10 },
+      { name: "DeployApp", line: 1, character: 7, params: [] },
+      { name: "Indented-One", line: 4, character: 10, params: [{ name: "x", sigil: "$", direction: "out", optional: true }] },
     ]);
   });
 
   it("returns an empty array when there are no declarations", () => {
     assert.deepEqual(findModuleDeclarations("call DeployApp;\nLog-Error 'x';"), []);
+  });
+
+  it("reads the parameters, or none at all from a list it can't read in full", () => {
+    const params = (/** @type {string} */ text) => findModuleDeclarations(text)[0].params?.map((p) => p.name + (p.optional ? "?" : ""));
+    assert.deepEqual(params("module A\n<\n  $One, # the first\n  $Two = \"a > b, c\",\n>\n{\n}"), ["One", "Two?"]);
+    assert.deepEqual(params("module A<> {\n}"), []);
+    assert.equal(params("module A<$One, Two> {\n}"), undefined, "a part that is no parameter");
+    assert.equal(params("module A<Two, $One> {\n}"), undefined, "also when a parameter follows it");
+    assert.equal(params("module A<$One\n{\n}"), undefined, "no closing '>'");
   });
 
   it("handles CRLF line endings (raw file reads)", () => {
@@ -474,13 +483,13 @@ describe("findModuleDeclarations", () => {
       "module TheRealOne {",
     ].join("\n");
     assert.deepEqual(findModuleDeclarations(text), [
-      { name: "TheRealOne", line: 5, character: 7 },
+      { name: "TheRealOne", line: 5, character: 7, params: [] },
     ]);
   });
 
   it("reports at most one declaration per line", () => {
     const hits = findModuleDeclarations("module First module Second");
-    assert.deepEqual(hits, [{ name: "First", line: 0, character: 7 }]);
+    assert.deepEqual(hits, [{ name: "First", line: 0, character: 7, params: [] }]);
   });
 
   it("does not match a bare 'module' keyword with no name", () => {

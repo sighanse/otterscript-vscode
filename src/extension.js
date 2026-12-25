@@ -46,7 +46,7 @@ const {
   loadConfig,
   scheduleTimerForUri,
 } = require("./helpers");
-const { clearDocumentCaches } = require("./document-index");
+const { callsOtherModules, clearDocumentCaches } = require("./document-index");
 
 // -- Language features
 const { registerCodeActions } = require("./providers/code-actions");
@@ -101,6 +101,17 @@ function activate(context) {
 
   const diagnostics = vscode.languages.createDiagnosticCollection("otterscript");
 
+  const workspaceSymbols = registerWorkspaceSymbols(settings);
+
+  /**
+   * Checks a document now, leaving a pending debounced run (which also
+   * re-indexes its modules) for later.
+   *
+   * @param {vscode.TextDocument} document
+   * @returns {void}
+   */
+  const checkDocument = (document) => updateDiagnostics(document, diagnostics, settings, workspaceSymbols.listKnownModules);
+
   /**
    * Checks a document now, cancelling any pending debounced run for it.
    *
@@ -109,17 +120,24 @@ function activate(context) {
    */
   const runDiagnostics = (document) => {
     clearTimerForUri(diagnosticTimers, document.uri);
-    updateDiagnostics(document, diagnostics, settings);
+    checkDocument(document);
   };
+
+  // A module that appears, goes or changes in one file changes what's wrong
+  // with the calls of it in the others.
+  workspaceSymbols.onModulesChanged(() => {
+    for (const document of vscode.workspace.textDocuments) {
+      if (document.languageId === "otterscript" && callsOtherModules(document)) checkDocument(document);
+    }
+  });
 
   // ============================================================
   // LANGUAGE FEATURES
   // ============================================================
 
-  const workspaceSymbols = registerWorkspaceSymbols(settings);
   context.subscriptions.push(
     diagnostics,
-    ...registerCodeActions(settings, diagnostics, runDiagnostics),
+    ...registerCodeActions(settings, diagnostics, runDiagnostics, workspaceSymbols.listKnownModules),
     ...registerCompletion(settings, workspaceSymbols.listModules),
     ...registerFormatting(settings),
     ...registerHover(settings, workspaceSymbols.listModules),
@@ -167,7 +185,7 @@ function activate(context) {
     vscode.workspace.onDidChangeTextDocument(e => {
       if (e.document.languageId !== "otterscript") return;
       scheduleTimerForUri(diagnosticTimers, e.document.uri, 400, () => {
-        updateDiagnostics(e.document, diagnostics, settings);
+        checkDocument(e.document);
         workspaceSymbols.setModuleIndexEntry(e.document.uri, e.document.getText());
       });
     }),

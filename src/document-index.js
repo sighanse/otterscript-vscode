@@ -27,6 +27,7 @@ const {
   maskNonCodeSpans,
   maskOutsideTemplateTags,
   MODULE_CALL_TARGET_GLOBAL_REGEX,
+  MODULE_HEADER_MAX_LINES,
   MODULE_NAME_TOKEN_REGEX,
   NAME_PATTERN,
   parseModuleParameters,
@@ -42,9 +43,10 @@ const { lookupOperation, operationArguments, operationForms } = require("./langu
 /**
  * A `module <Name>` declaration in an open document.
  * `range` covers just the name; `lineRange` covers the whole declaration line
- * (used as the DocumentSymbol's full range).
+ * (used as the DocumentSymbol's full range); `params` as in
+ * `ModuleDeclarationHit`.
  *
- * @typedef {{ name: string, range: vscode.Range, lineRange: vscode.Range }} ModuleDeclaration
+ * @typedef {{ name: string, range: vscode.Range, lineRange: vscode.Range, params: import("./scanner").ModuleParameter[] | null }} ModuleDeclaration
  */
 
 /**
@@ -90,10 +92,11 @@ const moduleInfoCache = new Map();
 const executionDirectiveCache = new Map();
 
 /**
- * A module declared in a workspace file: its name, file and name range
- * (from the workspace module index, workspace-symbols.js).
+ * A module declared in a workspace file: its name, file, name range and
+ * parameters (from the workspace module index, workspace-symbols.js).
  *
- * @typedef {{ name: string, uri: vscode.Uri, range: vscode.Range }} WorkspaceModule
+ * @typedef {{ name: string, uri: vscode.Uri, range: vscode.Range, params: import("./scanner").ModuleParameter[] | null }} WorkspaceModule
+ *   `params` as in `ModuleDeclarationHit`
  */
 
 /**
@@ -102,6 +105,14 @@ const executionDirectiveCache = new Map();
  * resolve a `call` in another file.
  *
  * @typedef {() => Promise<WorkspaceModule[]>} ListWorkspaceModules
+ */
+
+/**
+ * Every module declared in the workspace, at once: null while it hasn't been
+ * indexed (`listKnownModules` of workspace-symbols.js). For the diagnostics
+ * and quick fixes.
+ *
+ * @typedef {() => WorkspaceModule[] | null} ListKnownModules
  */
 
 /**
@@ -170,6 +181,7 @@ function buildModuleInfo(document) {
       new vscode.Position(hit.line, hit.character + hit.name.length)
     ),
     lineRange: document.lineAt(hit.line).range,
+    params: hit.params,
   }));
 
   // Call references: a second length-preserving masked pass, line by line.
@@ -224,6 +236,58 @@ function findModuleDeclarationRange(document, moduleName) {
  */
 function getModuleCallReferencesByName(document) {
   return getModuleInfo(document).refsByName;
+}
+
+/**
+ * Whether the document calls a module it doesn't declare itself.
+ *
+ * @param {vscode.TextDocument} document
+ * @returns {boolean}
+ */
+function callsOtherModules(document) {
+  const { declarations, refsByName } = getModuleInfo(document);
+  const declared = new Set(declarations.map((m) => moduleKey(m.name)));
+  return [...refsByName.keys()].some((name) => !declared.has(name));
+}
+
+/**
+ * The declarations a `call` of `name` in the document may mean: its own, or
+ * else those in the workspace's other files (as {@link resolveModule}, but
+ * at once, from what's already indexed). More than one is ambiguous.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} name
+ * @param {readonly WorkspaceModule[]} workspaceModules
+ * @returns {{ name: string, params: import("./scanner").ModuleParameter[] | null }[]}
+ */
+function findCalledModules(document, name, workspaceModules) {
+  const isNamed = (/** @type {{ name: string }} */ m) => moduleKey(m.name) === moduleKey(name);
+  const own = getModuleDeclarations(document).filter(isNamed);
+  return own.length ? own : otherFilesModules(document, workspaceModules).filter(isNamed);
+}
+
+/**
+ * The names of every module a `call` in the document can mean.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {readonly WorkspaceModule[]} workspaceModules
+ * @returns {string[]}
+ */
+function listModuleNames(document, workspaceModules) {
+  return [...getModuleDeclarations(document), ...otherFilesModules(document, workspaceModules)].map((m) => m.name);
+}
+
+/**
+ * `workspaceModules` without the document's own, which its live text knows
+ * better: the index follows an edit a moment later.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {readonly WorkspaceModule[]} workspaceModules
+ * @returns {WorkspaceModule[]}
+ */
+function otherFilesModules(document, workspaceModules) {
+  const own = document.uri.toString();
+  return workspaceModules.filter((m) => m.uri.toString() !== own);
 }
 
 /**
@@ -614,9 +678,6 @@ async function resolveModule(document, name, listWorkspaceModules) {
   return range ? { document: home, range } : null;
 }
 
-/** How many lines a module's `< ... >` parameter list may span. */
-const MODULE_HEADER_MAX_LINES = 50;
-
 /**
  * The parameters of the module declared at `range` (see
  * {@link parseModuleParameters}).
@@ -671,9 +732,11 @@ async function findCallArguments(document, context, listWorkspaceModules) {
 }
 
 module.exports = {
+  callsOtherModules,
   clearDocumentCaches,
   codeView,
   findCallArguments,
+  findCalledModules,
   findModuleDeclarationRange,
   findModuleReferences,
   getDocumentVariables,
@@ -689,6 +752,7 @@ module.exports = {
   getVariableIndex,
   getVariableOccurrences,
   isInStringOrCommentDoc,
+  listModuleNames,
   MASKED_CONTEXT_MAX_LINES,
   moduleKey,
   resolveModule,
