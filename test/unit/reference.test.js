@@ -13,14 +13,15 @@ require("../vscode-stub");
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { describe, it } = require("node:test");
+const { afterEach, describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 
 const data = require("../../src/language-data.js");
 const { expandReference } = require("../../src/inedo-reference.js");
 const reference = expandReference(require("../../src/inedo-reference-data.js"));
-const { buildReference } = require("../../scripts/update-inedo-reference.js");
+const { buildReference, fetchSnapshot, parsePage } = require("../../scripts/update-inedo-reference.js");
 const { isAvailableIn } = require("../../src/helpers.js");
+const { makeZip } = require("./make-zip");
 const { validateDocs } = require("./validate-docs");
 
 describe("generated Inedo reference, merged into language-data", () => {
@@ -246,5 +247,49 @@ describe("exported docs tables", () => {
     assert.equal(data.FUNCTION_TABLES["$"], data.scalarFunctionDocs);
     assert.equal(data.FUNCTION_TABLES["@"], data.vectorFunctionDocs);
     assert.equal(data.FUNCTION_TABLES["%"], data.mapFunctionDocs);
+  });
+});
+
+describe("reading Inedo's reference pages", () => {
+  afterEach(() => mock.restoreAll());
+
+  const OPERATION = `<section>notice</section><p>Copies &lt;files&gt;.</p>
+<table><tr><th>Name</th></tr>
+<tr><td>☆ Source folder (default)</td><td>Text</td><td>From</td><td>Required</td></tr>
+<tr><td>Overwrite</td><td>True/False</td><td>Overwrite</td><td></td></tr></table>
+<h4>Script usage:</h4><pre><code>Files::Copy-Files(\r\n  From: text\r\n);</code></pre>`;
+
+  it("reads an operation's name, usage, arguments and page", () => {
+    assert.deepEqual(parsePage("operation", "Otter", "Operations/Some Files/copy-files.html", OPERATION), {
+      kind: "operation",
+      name: "Copy-Files",
+      products: ["Otter"],
+      pages: { Otter: "some-files/copy-files" },
+      usage: "Files::Copy-Files(\n  From: text\n);",
+      description: "Copies <files>.",
+      params: [
+        { name: "From", required: true, description: "Source folder", format: "Text" },
+        { name: "Overwrite", required: false, description: "Overwrite", format: "True/False" },
+      ],
+    });
+  });
+
+  it("reads a function's name from the page's title", () => {
+    const html = "title: \"$Trim\"\n<p>Trims.</p><tr><td>☆ text</td><td>The text</td></tr><h4>Script usage:</h4><pre><code>$Trim(text)</code></pre>";
+    const entry = parsePage("function", "BuildMaster", "Functions/Strings/trim.html", html);
+    assert.equal(entry?.name, "$Trim");
+    assert.deepEqual(entry?.params, [{ name: "text", required: true, description: "The text" }]);
+  });
+
+  it("skips a page without a script usage", () => {
+    assert.equal(parsePage("operation", "Otter", "Operations/x.html", "<p>Overview</p>"), null);
+  });
+
+  it("refuses archives with too few pages it can read", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    mock.method(globalThis, "fetch", async (/** @type {string} */ url) => (url.startsWith("https://api.github.com/")
+      ? new Response(JSON.stringify([{ sha }]))
+      : new Response(new Uint8Array(makeZip({ "Functions/Strings/trim.html": "<p>Another layout</p>" })))));
+    await assert.rejects(fetchSnapshot(), new RegExp(`${sha}/Content/Otter/Reference/functions\\.zip: only 0 pages could be read`));
   });
 });
