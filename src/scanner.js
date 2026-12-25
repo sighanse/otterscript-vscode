@@ -798,17 +798,21 @@ function isTemplateTagClose(line, i, code) {
  * @typedef {"delimiter" | "literal" | "literalString" | "expression" | ScanKind} TemplateScanKind
  */
 
+/** Text between a template's tags with none of the characters {@link scanTemplateLine} looks at there. */
+const LITERAL_TEXT_REGEX = /[^"'<$]+/y;
+
 /**
- * Whether the quote at `line[index]` has a closing one on the line.
+ * Where the quote that closes the one at `line[index]` is, or -1 when the
+ * line has none.
  *
  * @param {string} line
  * @param {number} index
- * @returns {boolean}
+ * @returns {number}
  */
-function closesOnLine(line, index) {
+function closingQuote(line, index) {
   let close = line.indexOf(line[index], index + 1);
   while (close !== -1 && !isUnescapedQuoteAt(line, close)) close = line.indexOf(line[index], close + 1);
-  return close !== -1;
+  return close;
 }
 
 /**
@@ -835,8 +839,6 @@ function closesOnLine(line, index) {
  */
 function scanTemplateLine(line, state, expressions, visit) {
   const code = state.code;
-  /** @type {string | null} open quote char in the literal text (line-local) */
-  let litQuote = null;
   // Quotes that nothing closes from here to the line's end (`5" long`): text
   // like any other, so a `<%` after one isn't missed while its `%>` on a later
   // line is seen. Kept, as the search needn't be repeated for each.
@@ -861,18 +863,21 @@ function scanTemplateLine(line, state, expressions, visit) {
       continue;
     }
 
-    if (litQuote) {
-      if (ch === litQuote && isUnescapedQuoteAt(line, i)) litQuote = null;
-      visit("literalString", i, i + 1);
-      i++;
+    // Text that nothing below has a rule for, in one piece: most of a template.
+    LITERAL_TEXT_REGEX.lastIndex = i;
+    if (LITERAL_TEXT_REGEX.test(line)) {
+      visit("literal", i, LITERAL_TEXT_REGEX.lastIndex);
+      i = LITERAL_TEXT_REGEX.lastIndex;
       continue;
     }
-    if ((ch === '"' || (ch === "'" && !isApostropheAt(line, i))) && !lone.includes(ch) && !closesOnLine(line, i)) lone += ch;
     if ((ch === '"' || (ch === "'" && !isApostropheAt(line, i))) && !lone.includes(ch)) {
-      litQuote = ch;
-      visit("literalString", i, i + 1);
-      i++;
-      continue;
+      const close = closingQuote(line, i);
+      if (close !== -1) {
+        visit("literalString", i, close + 1);
+        i = close + 1;
+        continue;
+      }
+      lone += ch;
     }
     if (ch === "<" && line[i + 1] === "%") {
       state.inTemplateTag = true;
@@ -902,11 +907,23 @@ function scanTemplateLine(line, state, expressions, visit) {
  * @returns {string}
  */
 function maskTemplateLine(line, state, expressions, keep) {
-  const chars = line.split("");
-  scanTemplateLine(line, state, expressions, (kind, start, end) => {
-    if (!keep(kind)) for (let k = start; k < end; k++) chars[k] = " ";
+  let masked = "";
+  // The piece that `masked` doesn't have yet: neighbors that are both kept, or
+  // both blanked, are added as one.
+  let from = 0;
+  let isKept = true;
+  const add = (/** @type {number} */ to) => {
+    masked += isKept ? line.slice(from, to) : " ".repeat(to - from);
+    from = to;
+  };
+  scanTemplateLine(line, state, expressions, (kind, start) => {
+    const keepThis = keep(kind);
+    if (keepThis === isKept) return;
+    add(start);
+    isKept = keepThis;
   });
-  return chars.join("");
+  add(line.length);
+  return masked;
 }
 
 /**
@@ -1011,6 +1028,9 @@ function mayUseTemplateTags(text) {
   return text.includes("<%") && text.includes("%>");
 }
 
+/** Code outside strings and comments that starts none, nor a tag delimiter: what {@link documentUsesTemplateTags} can skip. */
+const PLAIN_CODE_REGEX = /[^"'<%>/#]+/y;
+
 /**
  * True when `text` uses OtterScript text templating: scanned as code, but
  * with prose's apostrophes ({@link stepCodeScan}), so that a `<%` inside a string, `#` / `//` line comment, block comment, or
@@ -1033,11 +1053,19 @@ function mayUseTemplateTags(text) {
  * @returns {boolean}
  */
 function documentUsesTemplateTags(text) {
+  if (!mayUseTemplateTags(text)) return false;
   const state = createCodeScanState();
   let sawOpen = false;
   for (const line of text.split(/\r?\n/)) {
     let i = 0;
     while (i < line.length) {
+      if (!state.inString && !state.inBlockComment && !state.swimDelimiter) {
+        PLAIN_CODE_REGEX.lastIndex = i;
+        if (PLAIN_CODE_REGEX.test(line)) {
+          i = PLAIN_CODE_REGEX.lastIndex;
+          continue;
+        }
+      }
       const { kind, next } = stepCodeScan(line, i, state, true);
       if (kind === "code") {
         if (sawOpen && line.startsWith("%>", i)) return true;
@@ -1079,6 +1107,7 @@ const MODULE_HEADER_MAX_LINES = 50;
  * @returns {ModuleDeclarationHit[]}
  */
 function findModuleDeclarations(text) {
+  if (!/module/i.test(text)) return []; // as most files: no need to scan them
   const state = createCodeScanState();
   const tags = text.includes("<%") && documentUsesTemplateTags(text) ? createTemplateScanState() : null;
   /** @type {ModuleDeclarationHit[]} */
@@ -1092,7 +1121,10 @@ function findModuleDeclarations(text) {
     if (match) {
       const name = match[1];
       const character = masked.indexOf(name, match.index);
-      const { params, complete } = parseModuleHeader(lines.slice(line, line + MODULE_HEADER_MAX_LINES + 1).join("\n"));
+      // Most lists end on the line they start on; without a `<` there, one
+      // may still start on the next.
+      const onLine = masked.includes("<") ? parseModuleHeader(masked) : null;
+      const { params, complete } = onLine?.complete ? onLine : parseModuleHeader(lines.slice(line, line + MODULE_HEADER_MAX_LINES + 1).join("\n"));
       hits.push({ name, line, character, params: complete ? params : null });
     }
   }

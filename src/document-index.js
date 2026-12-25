@@ -187,6 +187,7 @@ function buildModuleInfo(document) {
   // Call references: a second length-preserving masked pass, line by line.
   /** @type {Map<string, vscode.Location[]>} */
   const refsByName = new Map();
+  if (!/call/i.test(document.getText())) return { declarations, refsByName };
   const { code, tags } = getLineStartScanState(document, 0);
 
   for (let line = 0; line < document.lineCount; line++) {
