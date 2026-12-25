@@ -107,7 +107,7 @@ function checkMissingDollar(line, lineIndex, nonVariableIdentifiers) {
   const [, before, varName] = match;
 
   // -- Skip known literals that don't need '$' (true, false, null)
-  if (nonVariableIdentifiers.has(varName)) {
+  if (nonVariableIdentifiers.has(varName.toLowerCase())) {
     return null;
   }
 

@@ -56,7 +56,7 @@ describe("indentationRules", () => {
   });
 
   it("takes time in proportion to a line's length", () => {
-    for (const part of ["(", "(a", "()", "((", "\"", "'(", "{\"a\"", "/", "/*", "a'", "(()", "\\", "`"]) {
+    for (const part of ["(", "(a", "()", "((", "\"", "'(", "{\"a\"", "/", "/*", "a'", "(()", "\\", "`", ":/a", ":/**/", ":/**/a", "://a"]) {
       const line = part.repeat(3000);
       assert.deepEqual(assertLinearTime(() => { increase.test(line); return []; }), [], part);
     }

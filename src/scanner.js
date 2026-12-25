@@ -599,7 +599,7 @@ function findExecutionDirectives(maskedText, text) {
  * Classifies whatever starts at `line[i]`, advances `state` past it, and
  * returns where the next step starts. Every scanner in this module
  * ({@link scanLineState}, {@link isInStringOrComment}, the inside-tag part of
- * {@link scanTemplateLine} and {@link documentUsesTemplateTags}) is a loop
+ * {@link scanTemplateLine} and {@link hasVisibleTagPair}) is a loop
  * over this, so they cannot disagree on what is a string or comment.
  *
  * Recognized: `"..."` and `'...'` strings (backtick-escaped quotes; an
@@ -1078,13 +1078,49 @@ function looksLikeScript(text) {
   return !hasCode || state.inString || state.inBlockComment || Boolean(state.swimDelimiter);
 }
 
-/** Code outside strings and comments that starts none, nor a tag delimiter: what {@link documentUsesTemplateTags} can skip. */
+/** Code outside strings and comments that starts none, nor a tag delimiter: what {@link hasVisibleTagPair} can skip. */
 const PLAIN_CODE_REGEX = /[^"'<%>/#]+/y;
 
 /**
- * True when `text` uses OtterScript text templating: scanned as code, but
- * with prose's apostrophes ({@link stepCodeScan}), so that a `<%` inside a string, `#` / `//` line comment, block comment, or
- * swim-string does not count) it contains a `<%` with a later `%>`. Cheap; the
+ * Whether a `<%` with a later `%>` is outside every string and comment.
+ *
+ * @param {string} text
+ * @param {boolean} prose - Read quotes as in a template's literal text, not as
+ *   in code (see {@link stepCodeScan})
+ * @returns {boolean}
+ */
+function hasVisibleTagPair(text, prose) {
+  const state = createCodeScanState();
+  let sawOpen = false;
+  for (const line of text.split(/\r?\n/)) {
+    let i = 0;
+    while (i < line.length) {
+      if (!state.inString && !state.inBlockComment && !state.swimDelimiter) {
+        PLAIN_CODE_REGEX.lastIndex = i;
+        if (PLAIN_CODE_REGEX.test(line)) {
+          i = PLAIN_CODE_REGEX.lastIndex;
+          continue;
+        }
+      }
+      const { kind, next } = stepCodeScan(line, i, state, prose);
+      if (kind === "code") {
+        if (sawOpen && line.startsWith("%>", i)) return true;
+        if (line.startsWith("<%", i)) {
+          sawOpen = true;
+          i += 2;
+          continue;
+        }
+      }
+      i = next;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when `text` uses OtterScript text templating: it contains a `<%` with
+ * a later `%>` that aren't in a string or comment, read as code and as prose
+ * ({@link hasVisibleTagPair}). Cheap; the
  * diagnostics engine calls it once per pass to decide whether to run
  * {@link maskOutsideTemplateTags} and the template-specific checks.
  *
@@ -1103,30 +1139,9 @@ const PLAIN_CODE_REGEX = /[^"'<%>/#]+/y;
  */
 function documentUsesTemplateTags(text) {
   if (!mayUseTemplateTags(text)) return false;
-  const state = createCodeScanState();
-  let sawOpen = false;
-  for (const line of text.split(/\r?\n/)) {
-    let i = 0;
-    while (i < line.length) {
-      if (!state.inString && !state.inBlockComment && !state.swimDelimiter) {
-        PLAIN_CODE_REGEX.lastIndex = i;
-        if (PLAIN_CODE_REGEX.test(line)) {
-          i = PLAIN_CODE_REGEX.lastIndex;
-          continue;
-        }
-      }
-      const { kind, next } = stepCodeScan(line, i, state, true);
-      if (kind === "code") {
-        if (sawOpen && line.startsWith("%>", i)) return true;
-        if (line.startsWith("<%", i)) {
-          sawOpen = true;
-          i += 2;
-          continue;
-        }
-      }
-      i = next;
-    }
-  }
+  // A script's `"C:\Temp\"` followed by another string reads as an unclosed
+  // one in prose, which can show a tag that is really in the string after it.
+  if (hasVisibleTagPair(text, true) && hasVisibleTagPair(text, false)) return true;
   return text.includes("%>", text.indexOf("<%") + 2) && !looksLikeScript(text);
 }
 

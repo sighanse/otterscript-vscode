@@ -99,7 +99,8 @@ function isReadOnlyView(document) {
 
 /**
  * Set of identifier names that are valid without a '$' prefix in conditions.
- * These are language literals, not user-defined variables.
+ * These are language literals, not user-defined variables. Lower-cased: casing
+ * doesn't matter.
  *
  * Used by diagnostics to avoid false "missing $" errors on literals.
  * @readonly

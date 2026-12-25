@@ -764,6 +764,14 @@ describe("documentUsesTemplateTags", () => {
     ]) assert.equal(documentUsesTemplateTags(text), false, text);
   });
 
+  it("is false for a script with a string that ends in a backslash before a tag in another", () => {
+    const script = 'module Deploy<$a>\n{\n  Copy-Files(From: "C:\\src\\", To: $a, Note: "<% x %>");\n}\n';
+    assert.equal(documentUsesTemplateTags(script), false);
+    assert.deepEqual(findModuleDeclarations(script).map((m) => m.name), ["Deploy"]);
+    // The same quotes in JSON, where the backslash escapes them.
+    assert.equal(documentUsesTemplateTags('{ "t": "say \\"hi\\"", "u": "<% $x %>" }'), true);
+  });
+
   it("documented limitation: hidden tags are missed when a line of the text ends as a statement", () => {
     assert.equal(documentUsesTemplateTags("a # <% $x %>\nfirst;\nsecond"), false);
   });

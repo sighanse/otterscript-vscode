@@ -400,6 +400,12 @@ describe("updateDiagnostics — assignment in condition", () => {
   });
 });
 
+describe("updateDiagnostics — missing $ and literals", () => {
+  it("takes true, false and null in any casing for literals", () => {
+    for (const literal of ["true", "True", "FALSE", "Null"]) assert.deepEqual(only(`if ${literal} == $a { }`, "missing-dollar"), [], literal);
+  });
+});
+
 describe("updateDiagnostics — invalid logical operator", () => {
   it("flags a single '&' in an if", () => {
     const [d] = only("if $a & $b { }", "invalid-operator");

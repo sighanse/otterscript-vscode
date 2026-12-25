@@ -20,7 +20,6 @@
 - Names that are also part of the keyword before them are marked in the right place: in `if i == 1` the quick fix added the `$` to `if`, and renaming a module `a` changed the `a` in `call`
 - Keywords are recognized in any casing, as in OtterScript: a script with `If`, `Module` or `Call` gets the same checks, outline, navigation and hover (but not yet the same colors)
 - `InedoCore::` before an operation, such as `InedoCore::Exec`, is no longer reported as an unknown namespace
-
 - A string that ends in a backslash, such as `"C:\Temp\"`, is a whole string: OtterScript's escape character is the backtick. Before, it could give a false `unbalanced-symbol` error and hide mistakes in the lines after it
 - An apostrophe in unquoted text, such as `Arguments: it's fine`, no longer starts a string
 - The name of a resource or feed in a value, such as `From: global::AzureCreds`, is no longer reported as an unknown namespace
