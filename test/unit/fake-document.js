@@ -26,22 +26,28 @@ function makeDocument(text, options = {}) {
     version = 1,
   } = options;
   const lines = text.split("\n");
+  let lineStart = 0;
+  const lineStarts = lines.map((line) => {
+    const start = lineStart;
+    lineStart += line.length + 1; // +1 for the '\n'
+    return start;
+  });
 
   /** @param {{ line: number, character: number }} position */
-  const offsetAt = (position) => {
-    let offset = 0;
-    for (let i = 0; i < position.line; i++) offset += lines[i].length + 1;
-    return offset + position.character;
-  };
+  const offsetAt = (position) => lineStarts[position.line] + position.character;
   /** @param {number} offset */
   const positionAt = (offset) => {
-    let remaining = Math.max(0, offset);
+    // A binary search, as in VS Code: a walk over the lines would make a check
+    // that reports a problem on every line look quadratic.
+    const wanted = Math.max(0, offset);
     let line = 0;
-    while (line < lines.length - 1 && remaining > lines[line].length) {
-      remaining -= lines[line].length + 1; // +1 for the '\n'
-      line++;
+    let after = lines.length;
+    while (after - line > 1) {
+      const middle = (line + after) >> 1;
+      if (lineStarts[middle] <= wanted) line = middle;
+      else after = middle;
     }
-    return new Position(line, remaining);
+    return new Position(line, wanted - lineStarts[line]);
   };
 
   return {
