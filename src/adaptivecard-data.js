@@ -3,7 +3,7 @@
 /**
  * @fileoverview Static data for the (content-triggered, best-effort) Adaptive
  * Card checks in src/adaptivecard.js, generated from Microsoft's Adaptive Card
- * JSON schema (https://raw.githubusercontent.com/microsoft/AdaptiveCards/main/schemas/1.6.0/adaptive-card.json)
+ * JSON schema (https://raw.githubusercontent.com/microsoft/AdaptiveCards/459ede492b1258a829419346f558385a04ab52a6/schemas/1.6.0/adaptive-card.json)
  * plus the Teams-only types and values that the documentation hub
  * (https://adaptivecards.microsoft.com/) lists but no schema contains.
  *

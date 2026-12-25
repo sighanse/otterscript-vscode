@@ -5,6 +5,7 @@
 #   (installs both the pre-commit and the pre-push hook -- see
 #   default_install_hook_types below)
 # Run everything by hand with: pre-commit run --all-files
+# In CI: the Pre-commit workflow runs those no other workflow covers.
 # Run the pre-push checks by hand with: pre-commit run --hook-stage pre-push
 #
 # Each hook is pinned to a commit (`rev: <sha>  # frozen: <tag>`), like the
@@ -35,11 +36,18 @@ repos:
         stages: [pre-commit]
       - id: check-yaml
       - id: check-added-large-files
-        args: ['--maxkb=500']
+        # Every file, not only those being added: in CI, none is.
+        args: ['--maxkb=500', '--enforce-all']
         # The README's demo recording; it isn't packaged (.vscodeignore).
         exclude: ^images/.*\.gif$
         stages: [pre-commit]
       - id: check-merge-conflict
+        # Also outside a merge: a marker may be committed after it, and CI
+        # never sees one in progress.
+        args: [--assume-in-merge]
+      # A script with a `#!` line can be run directly, as on Linux and macOS.
+      - id: check-shebang-scripts-are-executable
+        stages: [pre-commit]
       - id: check-case-conflict
       - id: mixed-line-ending
         args: ['--fix=lf']
@@ -63,7 +71,7 @@ repos:
         files: \.md$
 
   # ---------------------------------------------------------------------------
-  # GITHUB ACTIONS - ACTIONLINT (same linter the Lint workflow runs in CI)
+  # GITHUB ACTIONS - ACTIONLINT (same linter the Actionlint workflow runs in CI)
   # ---------------------------------------------------------------------------
   # The managed `actionlint` hook builds the pinned version itself, so nothing
   # needs installing first: pre-commit uses Go from PATH if present and
@@ -74,7 +82,7 @@ repos:
       - id: actionlint
 
   # ---------------------------------------------------------------------------
-  # GITHUB ACTIONS - ZIZMOR (the security audit the Lint workflow runs in CI)
+  # GITHUB ACTIONS - ZIZMOR (the security audit the Actionlint workflow runs in CI)
   # ---------------------------------------------------------------------------
   # Injection, over-broad permissions, unpinned actions, credentials left in
   # the checkout, ... in the workflows, dependabot.yml and this file. Keep

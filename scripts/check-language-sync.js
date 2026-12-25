@@ -37,16 +37,26 @@
 
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
+const { parseArgs } = require("node:util");
+
+const { compareNames } = require("./compare-names");
+const data = require("../src/language-data");
+
+const GRAMMAR_PATH = path.join(__dirname, "..", "syntaxes", "otterscript.tmLanguage.json");
+
+/** The `(a|b|c)` group of bare names in a grammar pattern. */
+const NAME_LIST = /\(([\w:-]+(?:\|[\w:-]+)+)\)/;
+
 /**
  * @typedef {{ name: string, match: string }} GrammarPattern
  * @typedef {Record<string, { signature?: string, namespace?: string | null }>} DocsTable
+ *
+ * One of the grammar's name lists: the scope of its pattern, and the names
+ * the docs tables say it holds.
+ * @typedef {{ label: string, scope: string, expected: string[] }} NameList
  */
-
-const fs = require("node:fs");
-const path = require("node:path");
-
-const data = require(path.join(__dirname, "..", "src", "language-data.js"));
-const GRAMMAR_PATH = path.join(__dirname, "..", "syntaxes", "otterscript.tmLanguage.json");
 
 /**
  * Recursively collect every {name, match} pattern in the grammar.
@@ -67,26 +77,19 @@ function collectPatterns(node, acc) {
 }
 
 /**
- * Pull the alternation names out of a grammar pattern identified by scope name.
- * Expects a single `(a|b|c)` group of bare identifiers somewhere in the match.
+ * The grammar's pattern for a scope, with the names in its list.
+ *
  * @param {GrammarPattern[]} patterns - From {@link collectPatterns}
- * @param {string} scopeName
- * @returns {string[]}
+ * @param {string} scope
+ * @returns {{ match: string, names: string[] }}
+ * @throws {Error} When the grammar has no such pattern, or it has no list
  */
-function grammarNames(patterns, scopeName) {
-  const pattern = patterns.find((p) => p.name === scopeName);
-  if (!pattern) {
-    throw new Error(
-      `grammar scope "${scopeName}" not found -- did a rule get renamed or removed?`
-    );
-  }
-  const group = pattern.match.match(/\(([A-Za-z0-9_:|-]+\|[A-Za-z0-9_:|-]+)\)/);
-  if (!group) {
-    throw new Error(
-      `could not parse an alternation list out of "${scopeName}": ${pattern.match}`
-    );
-  }
-  return group[1].split("|").map((s) => s.trim());
+function findNameList(patterns, scope) {
+  const pattern = patterns.find((p) => p.name === scope);
+  if (!pattern) throw new Error(`grammar scope "${scope}" not found -- did a rule get renamed or removed?`);
+  const list = NAME_LIST.exec(pattern.match)?.[1];
+  if (!list) throw new Error(`could not parse an alternation list out of "${scope}": ${pattern.match}`);
+  return { match: pattern.match, names: list.split("|") };
 }
 
 /**
@@ -128,140 +131,168 @@ function operationNames(docsTable) {
  * @returns {number}
  */
 function byLengthThenName(a, b) {
-  return b.length - a.length || a.localeCompare(b);
+  return b.length - a.length || compareNames(a, b);
 }
 
-const checks = [
-  {
-    label: "scalar functions",
-    scope: "support.function.variable.otterscript",
-    expected: functionNames(data.scalarFunctionDocs),
-  },
-  {
-    label: "vector functions",
-    scope: "support.function.vector.otterscript",
-    expected: functionNames(data.vectorFunctionDocs),
-  },
-  {
-    label: "map functions",
-    scope: "support.function.map.otterscript",
-    expected: functionNames(data.mapFunctionDocs),
-  },
-  {
-    label: "operations",
-    scope: "keyword.other.operation.otterscript",
-    expected: operationNames(data.operationDocs),
-  },
-];
+/**
+ * The name lists the grammar must hold.
+ *
+ * @param {{ scalarFunctionDocs: DocsTable, vectorFunctionDocs: DocsTable, mapFunctionDocs: DocsTable, operationDocs: DocsTable }} tables
+ * @returns {NameList[]}
+ */
+function expectedLists(tables) {
+  return [
+    {
+      label: "scalar functions",
+      scope: "support.function.variable.otterscript",
+      expected: functionNames(tables.scalarFunctionDocs),
+    },
+    {
+      label: "vector functions",
+      scope: "support.function.vector.otterscript",
+      expected: functionNames(tables.vectorFunctionDocs),
+    },
+    {
+      label: "map functions",
+      scope: "support.function.map.otterscript",
+      expected: functionNames(tables.mapFunctionDocs),
+    },
+    {
+      label: "operations",
+      scope: "keyword.other.operation.otterscript",
+      expected: operationNames(tables.operationDocs),
+    },
+  ];
+}
 
-// ------------------------------------------------------------------
-// --write: regenerate the grammar lists
-// ------------------------------------------------------------------
-// Edits the file text in place, one pattern at a time, so the rest of the
-// grammar keeps its formatting.
+/**
+ * The grammar with its lists regenerated. Edits the file's text in place,
+ * one pattern at a time, so the rest of the grammar keeps its formatting.
+ *
+ * @param {string} text - The grammar file's text
+ * @param {NameList[]} lists
+ * @returns {string}
+ */
+function rewriteGrammar(text, lists) {
+  const patterns = collectPatterns(JSON.parse(text), []);
+  for (const { scope, expected } of lists) {
+    const { match } = findNameList(patterns, scope);
+    const names = [...new Set(expected)].sort(byLengthThenName);
+    // The pattern as the file writes it, which is found whatever the order
+    // of the rule's keys.
+    const written = JSON.stringify(match);
+    if (text.split(written).length !== 2) throw new Error(`could not find the pattern of "${scope}" once in the grammar's text`);
+    text = text.replace(written, () => JSON.stringify(match.replace(NAME_LIST, () => `(${names.join("|")})`)));
+  }
+  return text;
+}
 
-if (process.argv.includes("--write")) {
+/**
+ * Where a grammar list and the docs tables differ.
+ *
+ * @param {GrammarPattern[]} patterns - From {@link collectPatterns}
+ * @param {NameList} list
+ * @returns {{ missing: string[], stale: string[] }} `missing` from the
+ *   grammar, and `stale` names only the grammar has
+ */
+function compareList(patterns, { scope, expected }) {
+  const wanted = new Set(expected);
+  const actual = new Set(findNameList(patterns, scope).names);
+  return {
+    missing: [...wanted].filter((n) => !actual.has(n)).sort(),
+    stale: [...actual].filter((n) => !wanted.has(n)).sort(),
+  };
+}
+
+/**
+ * The entries whose `namespace` is neither null nor a known one: a typo, or
+ * a new namespace that src/namespaces.js doesn't list yet.
+ *
+ * @param {Record<string, DocsTable>} tables
+ * @param {ReadonlySet<string>} allowed
+ * @returns {string[]} One message per entry
+ */
+function badNamespaces(tables, allowed) {
+  /** @type {string[]} */
+  const problems = [];
+  for (const [tableName, table] of Object.entries(tables)) {
+    for (const [key, { namespace }] of Object.entries(table)) {
+      if (namespace === undefined) problems.push(`${tableName}.${key}: missing 'namespace'`);
+      else if (namespace !== null && !allowed.has(namespace)) problems.push(`${tableName}.${key}: ${JSON.stringify(namespace)}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Runs the command-line options described at the top of this file.
+ *
+ * @returns {void}
+ */
+function main() {
+  const { values } = parseArgs({ options: { write: { type: "boolean" } } });
+  const lists = expectedLists(data);
   let text = fs.readFileSync(GRAMMAR_PATH, "utf8");
-  for (const check of checks) {
-    const names = [...new Set(check.expected)].sort(byLengthThenName);
-    const scopeAt = text.indexOf(`"name": "${check.scope}"`);
-    const matchAt = text.indexOf("\"match\": \"", scopeAt);
-    const lineEnd = text.indexOf("\n", matchAt);
-    const line = text.slice(matchAt, lineEnd);
-    const listPattern = /\(([A-Za-z0-9_:|-]+\|[A-Za-z0-9_:|-]+)\)/;
-    if (scopeAt === -1 || matchAt === -1 || !listPattern.test(line)) {
-      throw new Error(`could not find the list of "${check.scope}"`);
+  if (values.write) {
+    text = rewriteGrammar(text, lists);
+    fs.writeFileSync(GRAMMAR_PATH, text);
+    console.log("Rewrote the grammar lists in syntaxes/otterscript.tmLanguage.json");
+  }
+
+  // After --write too: it says what the lists hold, and checks the namespaces.
+  const patterns = collectPatterns(JSON.parse(text), []);
+  let drift = false;
+  for (const list of lists) {
+    const { missing, stale } = compareList(patterns, list);
+    if (!missing.length && !stale.length) {
+      console.log(`ok  ${list.label} (${new Set(list.expected).size} entries in sync)`);
+      continue;
     }
-    text = text.slice(0, matchAt) + line.replace(listPattern, `(${names.join("|")})`) + text.slice(lineEnd);
-  }
-  JSON.parse(text); // still valid JSON
-  fs.writeFileSync(GRAMMAR_PATH, text);
-  console.log("Rewrote the grammar lists in syntaxes/otterscript.tmLanguage.json");
-}
-
-// Read after any --write above, so the check below sees the current file.
-const patterns = collectPatterns(JSON.parse(fs.readFileSync(GRAMMAR_PATH, "utf8")), []);
-
-let drift = false;
-
-for (const check of checks) {
-  const expected = new Set(check.expected);
-  const actual = new Set(grammarNames(patterns, check.scope));
-
-  const missingFromGrammar = [...expected].filter((n) => !actual.has(n)).sort();
-  const staleInGrammar = [...actual].filter((n) => !expected.has(n)).sort();
-
-  if (missingFromGrammar.length === 0 && staleInGrammar.length === 0) {
-    console.log(`ok  ${check.label} (${expected.size} entries in sync)`);
-    continue;
+    drift = true;
+    console.log(`DRIFT  ${list.label}  [${list.scope}]`);
+    if (missing.length) console.log(`  in language-data.js but missing from the grammar alternation:\n    ${missing.join(", ")}`);
+    if (stale.length) console.log(`  in the grammar alternation but not in language-data.js:\n    ${stale.join(", ")}`);
   }
 
-  drift = true;
-  console.log(`DRIFT  ${check.label}  [${check.scope}]`);
-  if (missingFromGrammar.length) {
-    console.log(
-      `  in language-data.js but missing from the grammar alternation:\n    ${missingFromGrammar.join(", ")}`
-    );
+  const bad = badNamespaces({
+    operationDocs: data.operationDocs,
+    scalarFunctionDocs: data.scalarFunctionDocs,
+    vectorFunctionDocs: data.vectorFunctionDocs,
+    mapFunctionDocs: data.mapFunctionDocs,
+    variableDocs: data.variableDocs,
+    keywordDocs: data.keywordDocs,
+    syntaxDocs: data.syntaxDocs,
+    // Same-named operations of other namespaces (`DotNet::Build`), keyed
+    // `<namespace>::<name>` so a bad one is reported by both.
+    operationVariants: Object.fromEntries(Object.entries(data.operationVariants)
+      .flatMap(([name, forms]) => forms.map((form) => [`${form.namespace}::${name}`, form]))),
+  }, data.NAMESPACES);
+  if (bad.length) {
+    drift = true;
+    console.log("\nDRIFT  namespaces  [not null and not in NAMESPACES]");
+    console.log(`  ${bad.join("\n  ")}`);
+    console.log(`  allowed: ${[...data.NAMESPACES].join(", ")}`);
   }
-  if (staleInGrammar.length) {
-    console.log(
-      `  in the grammar alternation but not in language-data.js:\n    ${staleInGrammar.join(", ")}`
-    );
+
+  if (!drift) {
+    console.log("\nlanguage data and grammar are in sync.");
+    return;
   }
-}
-
-// ------------------------------------------------------------------
-// Namespace allowlist check
-// ------------------------------------------------------------------
-// Every docs-table entry must carry a `namespace` that is either null or one of
-// the known OtterScript namespace tokens. Catches typos and any future value
-// added without updating the allowlist in src/namespaces.js.
-
-/** @type {ReadonlySet<string>} */
-const namespaces = data.NAMESPACES;
-const nsTables = /** @type {Record<string, DocsTable>} */ ({
-  operationDocs: data.operationDocs,
-  scalarFunctionDocs: data.scalarFunctionDocs,
-  vectorFunctionDocs: data.vectorFunctionDocs,
-  mapFunctionDocs: data.mapFunctionDocs,
-  variableDocs: data.variableDocs,
-  keywordDocs: data.keywordDocs,
-  syntaxDocs: data.syntaxDocs,
-  // Same-named operations of other namespaces (`DotNet::Build`), keyed
-  // `<namespace>::<name>` so a bad one is reported by both.
-  operationVariants: Object.fromEntries(Object.entries(/** @type {Record<string, DocsTable[string][]>} */ (data.operationVariants))
-    .flatMap(([name, forms]) => forms.map((form) => [`${form.namespace}::${name}`, form]))),
-});
-
-/** @type {string[]} */
-const badNamespaces = [];
-for (const [tableName, table] of Object.entries(nsTables)) {
-  for (const [key, entry] of Object.entries(table)) {
-    const ns = entry.namespace;
-    if (ns === undefined) {
-      badNamespaces.push(`${tableName}.${key}: missing 'namespace'`);
-    } else if (ns !== null && !namespaces.has(ns)) {
-      badNamespaces.push(`${tableName}.${key}: ${JSON.stringify(ns)}`);
-    }
-  }
-}
-
-if (badNamespaces.length) {
-  drift = true;
-  console.log("\nDRIFT  namespaces  [not null and not in NAMESPACES]");
-  console.log(`  ${badNamespaces.join("\n  ")}`);
-  console.log(`  allowed: ${[...namespaces].join(", ")}`);
-}
-
-if (drift) {
-  console.log(
-    "\nlanguage-data.js and syntaxes/otterscript.tmLanguage.json are out of sync."
-  );
+  console.log("\nlanguage-data.js and syntaxes/otterscript.tmLanguage.json are out of sync.");
   console.log(
     "Regenerate the grammar's name lists with `npm run update:grammar`, and/or fix\n" +
     "the namespace values above (or add the namespace to src/namespaces.js)."
   );
   process.exitCode = 1;
-} else {
-  console.log("\nlanguage data and grammar are in sync.");
 }
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : err);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { badNamespaces, collectPatterns, compareList, expectedLists, rewriteGrammar };

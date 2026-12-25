@@ -21,9 +21,56 @@ const { spawn } = require("node:child_process");
 const { cpSync, mkdtempSync, rmSync } = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { parseArgs } = require("node:util");
 
 const ROOT = path.join(__dirname, "..");
 const WORKSPACE = path.join(ROOT, "test", "integration", "workspace");
+
+/**
+ * The commands running now, so an interruption can stop them.
+ *
+ * @type {Set<import("node:child_process").ChildProcess>}
+ */
+const running = new Set();
+let interrupted = false;
+
+/**
+ * Sends a signal to every running command and what it started: npm, VS Code
+ * and the X server would otherwise outlive it. Each command has a process
+ * group of its own for that (`detached` in run()). Windows has none, but
+ * there Ctrl+C reaches every process of the console by itself.
+ *
+ * @param {NodeJS.Signals} signal
+ */
+function signalAll(signal) {
+  for (const child of running) {
+    if (process.platform === "win32" || child.pid === undefined) {
+      child.kill(signal);
+      continue;
+    }
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      // The group ended just now.
+    }
+  }
+}
+
+/**
+ * Stops the checks. The commands then end like failed ones, so main() cleans
+ * up its temporary folder on its way out. Forces what hasn't stopped after a
+ * few seconds, or at a second Ctrl+C.
+ */
+function interrupt() {
+  if (interrupted) {
+    signalAll("SIGKILL");
+    return;
+  }
+  interrupted = true;
+  console.log("\nInterrupted: stopping the checks");
+  signalAll("SIGTERM");
+  setTimeout(() => signalAll("SIGKILL"), 5000).unref();
+}
 
 /**
  * @typedef {object} Task
@@ -41,6 +88,7 @@ const WORKSPACE = path.join(ROOT, "test", "integration", "workspace");
  * @returns {Promise<boolean>} Whether it passed
  */
 function run(npm, { name, args, workspace }) {
+  if (interrupted) return Promise.resolve(false);
   const started = Date.now();
   let command = process.execPath;
   let commandArgs = [npm, "run", ...args];
@@ -60,6 +108,10 @@ function run(npm, { name, args, workspace }) {
     const end = (passed, problem = "") => {
       if (ended) return; // A command that can't start reports both `error` and `close`.
       ended = true;
+      if (interrupted) {
+        resolve(false);
+        return;
+      }
       const seconds = Math.round((Date.now() - started) / 1000);
       if (!passed) console.log(`\n${Buffer.concat(output).toString("utf8")}${problem}`);
       console.log(`${passed ? "✅" : "❌"} ${name} (${seconds} s)`);
@@ -69,11 +121,19 @@ function run(npm, { name, args, workspace }) {
       cwd: ROOT,
       env: { ...process.env, ...(workspace && { OTTERSCRIPT_TEST_WORKSPACE: workspace }) },
       stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32", // See signalAll().
     });
+    running.add(child);
     child.stdout.on("data", (chunk) => output.push(chunk));
     child.stderr.on("data", (chunk) => output.push(chunk));
-    child.on("error", (err) => end(false, `Can't start ${command}: ${err.message}\n`));
-    child.on("close", (code) => end(code === 0));
+    child.on("error", (err) => {
+      running.delete(child);
+      end(false, `Can't start ${command}: ${err.message}\n`);
+    });
+    child.on("close", (code) => {
+      running.delete(child);
+      end(code === 0);
+    });
   });
 }
 
@@ -103,6 +163,7 @@ async function runWebTests(npm) {
  * @returns {Promise<boolean>} Whether all passed
  */
 async function main() {
+  parseArgs({ options: {} }); // It takes none: fail on one instead of ignoring it.
   const npm = process.env.npm_execpath;
   if (!npm) {
     console.error("Run this with `npm run check:all`");
@@ -132,13 +193,18 @@ async function main() {
     ]);
     return results.every(Boolean);
   } finally {
-    rmSync(temporary, { recursive: true, force: true });
+    // An interrupted test run may still be writing its last files.
+    rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
+
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
+process.on("SIGHUP", interrupt); // The terminal was closed.
 
 main().then((passed) => {
   if (!passed) process.exitCode = 1;
 }, (err) => {
-  console.error(err);
+  console.error(err instanceof Error ? err.message : err);
   process.exitCode = 1;
 });

@@ -1,4 +1,5 @@
 {
+  "$comment": "https://raw.githubusercontent.com/microsoft/AdaptiveCards/459ede492b1258a829419346f558385a04ab52a6/schemas/1.6.0/adaptive-card.json",
   "$schema": "http://json-schema.org/draft-06/schema#",
   "id": "http://adaptivecards.io/schemas/adaptive-card.json",
   "definitions": {

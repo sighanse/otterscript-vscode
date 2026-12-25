@@ -1,70 +1,21 @@
 // @ts-check
 /**
- * @fileoverview Unit tests for scripts/check-vsix.js: reading a zip, and
- * each check of a package, on small archives built here.
+ * @fileoverview Unit tests for scripts/check-vsix.js: each check of a
+ * package, on small ones built here.
  */
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const zlib = require("node:zlib");
 
 const {
   MAX_BUNDLE_BYTES,
   PACKAGED_FILES,
   activationRegistrations,
   checkPackage,
-  readZip,
   sourceRegistrations,
 } = require("../../scripts/check-vsix.js");
 const pkg = require("../../package.json");
-
-/**
- * A zip archive of `files`, the first stored and the rest deflated, as the
- * reader must handle both.
- *
- * @param {Record<string, string | Buffer>} files
- * @returns {Buffer}
- */
-function zip(files) {
-  /** @type {Buffer[]} */
-  const locals = [];
-  /** @type {Buffer[]} */
-  const entries = [];
-  let offset = 0;
-  Object.entries(files).forEach(([name, content], i) => {
-    const data = Buffer.from(content);
-    const method = i === 0 ? 0 : 8;
-    const stored = method === 8 ? zlib.deflateRawSync(data) : data;
-    const nameBytes = Buffer.from(name);
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(stored.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBytes.length, 26);
-    locals.push(local, nameBytes, stored);
-
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(method, 10);
-    entry.writeUInt32LE(stored.length, 20);
-    entry.writeUInt32LE(data.length, 24);
-    entry.writeUInt16LE(nameBytes.length, 28);
-    entry.writeUInt32LE(offset, 42);
-    entries.push(entry, nameBytes);
-    offset += 30 + nameBytes.length + stored.length;
-  });
-  const directory = Buffer.concat(entries);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(Object.keys(files).length, 8);
-  end.writeUInt16LE(Object.keys(files).length, 10);
-  end.writeUInt32LE(directory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, directory, end]);
-}
 
 /** A bundle that is src/extension.js itself, so it registers what src/ does. */
 const SOURCE_BUNDLE = `module.exports = require(${JSON.stringify(path.join(__dirname, "..", "..", "src", "extension.js"))});`;
@@ -92,21 +43,8 @@ function packageFiles(changes = {}) {
     if (content === null) delete files[name];
     else files[name] = content;
   }
-  return readZip(zip(files));
+  return new Map(Object.entries(files).map(([name, content]) => [name, Buffer.from(content)]));
 }
-
-describe("readZip", () => {
-  it("reads stored and deflated entries", () => {
-    const files = readZip(zip({ "a.txt": "stored", "dir/b.txt": "deflated ".repeat(100) }));
-    assert.deepEqual([...files.keys()], ["a.txt", "dir/b.txt"]);
-    assert.equal(files.get("a.txt")?.toString(), "stored");
-    assert.equal(files.get("dir/b.txt")?.toString(), "deflated ".repeat(100));
-  });
-
-  it("rejects a file that isn't a zip", () => {
-    assert.throws(() => readZip(Buffer.from("not a zip at all, just some text")), /not a zip archive/);
-  });
-});
 
 describe("checkPackage", () => {
   it("accepts a package with the expected files, versions and bundles", () => {

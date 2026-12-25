@@ -24,6 +24,7 @@
 "use strict";
 
 const path = require("node:path");
+const { parseArgs } = require("node:util");
 const esbuild = require("esbuild");
 
 const ROOT = path.join(__dirname, "..");
@@ -130,18 +131,29 @@ async function build({ dev, webTests }) {
   await Promise.all(builds);
 }
 
+/**
+ * Runs the command-line options described at the top of this file.
+ *
+ * @returns {Promise<void>}
+ */
+async function main() {
+  const { values } = parseArgs({
+    options: { check: { type: "boolean" }, dev: { type: "boolean" }, "web-tests": { type: "boolean" } },
+  });
+  if (!values.check) {
+    await build({ dev: values.dev ?? false, webTests: values["web-tests"] ?? false });
+    return;
+  }
+  const problems = await check();
+  for (const problem of problems) console.error(problem);
+  if (problems.length) process.exitCode = 1;
+  else console.log("The bundles hold only src/ and load only 'vscode'");
+}
+
 if (require.main === module) {
-  const args = process.argv.slice(2);
-  const run = args.includes("--check")
-    ? check().then((problems) => {
-      for (const problem of problems) console.error(problem);
-      if (problems.length) process.exitCode = 1;
-      else console.log("The bundles hold only src/ and load only 'vscode'");
-    })
-    : build({ dev: args.includes("--dev"), webTests: args.includes("--web-tests") });
-  run.catch((err) => {
+  main().catch((err) => {
     // esbuild has printed the build errors itself.
-    if (!(err && Array.isArray(err.errors))) console.error(err);
+    if (!Array.isArray(err?.errors)) console.error(err instanceof Error ? err.message : err);
     process.exitCode = 1;
   });
 }

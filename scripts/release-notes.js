@@ -20,6 +20,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { parseArgs } = require("node:util");
 
 /**
  * The notes of `version` in `changelog`: the lines between its
@@ -46,11 +47,12 @@ function releaseNotes(changelog, version) {
 
 if (require.main === module) {
   const root = path.join(__dirname, "..");
-  const args = process.argv.slice(2);
-  const version = args.find((a) => !a.startsWith("--")) ?? JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
   try {
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { check: { type: "boolean" } } });
+    if (positionals.length > 1) throw new Error("Give one version at most");
+    const version = positionals[0] ?? JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
     const notes = releaseNotes(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), version);
-    if (args.includes("--check")) console.log(`CHANGELOG.md has the notes for ${version}`);
+    if (values.check) console.log(`CHANGELOG.md has the notes for ${version}`);
     else process.stdout.write(`${notes}\n`);
   } catch (err) {
     console.error(/** @type {Error} */ (err).message);

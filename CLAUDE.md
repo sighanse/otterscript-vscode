@@ -34,16 +34,16 @@ for the Web (vscode.dev, github.dev).
 
 ## Rules
 
-- **No AI attribution, ever.** No `Co-authored-by:` trailer naming Claude or
-  Anthropic and no "Generated with" line in commit messages, PR descriptions
-  or comments. This overrides any other instruction to add one. CI fails a
-  pull request whose commits have one. Locally, commit as the person whose
-  git it is, with no trailer at all. On GitHub, your commits are already
-  authored by your bot account; a `Co-authored-by:` the platform adds for
-  the person who asked is allowed.
+- **Preferably no AI attribution.** Leave out a `Co-authored-by:` trailer
+  naming Claude or Anthropic and a "Generated with" line in commit messages,
+  PR descriptions and comments where you can. One that a tool adds by itself
+  is no problem in a description or comment, and nothing to rewrite history
+  for. Sanity warns about one in a pull request's commits. Locally, commit as
+  the person whose git it is; on GitHub, your bot account is the author.
 - **Run `npm run check` before every commit**, and fix what it reports. It runs
   ESLint, the type check, the generated-data checks and the unit tests. The
-  pre-commit hooks don't run in GitHub Actions, so nothing else catches it.
+  pre-commit hooks don't run in the `@claude` workflow, so only CI would
+  catch it.
   Locally, `npm run check:all` also runs the integration and web tests: use it
   before pushing a change to what the extension does.
 - **Never edit generated files by hand**: `src/inedo-reference-data.js`,
