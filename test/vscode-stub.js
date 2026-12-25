@@ -349,6 +349,17 @@ class WorkspaceEdit {
   }
 
   /**
+   * Only snippet edits, all the code sets this way.
+   *
+   * @param {unknown} uri
+   * @param {SnippetTextEdit[]} edits
+   */
+  set(uri, edits) {
+    this.edits = this.edits.filter(([, other]) => String(other) !== String(uri));
+    for (const { range, snippet } of edits) this.edits.push(["snippet", uri, range, snippet.value]);
+  }
+
+  /**
    * The edits per file, as VS Code's `entries()` gives them: an insert is a
    * text edit with an empty range.
    *
@@ -652,6 +663,27 @@ class SnippetString {
   }
 }
 
+/** Mirrors `vscode.SnippetTextEdit`. */
+class SnippetTextEdit {
+  /**
+   * @param {Range} range
+   * @param {SnippetString} snippet
+   */
+  constructor(range, snippet) {
+    this.range = range;
+    this.snippet = snippet;
+  }
+
+  /**
+   * @param {Position} position
+   * @param {SnippetString} snippet
+   * @returns {SnippetTextEdit}
+   */
+  static insert(position, snippet) {
+    return new SnippetTextEdit(new Range(position, position), snippet);
+  }
+}
+
 const vscode = {
   Position,
   Range,
@@ -670,6 +702,7 @@ const vscode = {
   CompletionTriggerKind,
   CompletionItemTag: Object.freeze({ Deprecated: 1 }),
   SnippetString,
+  SnippetTextEdit,
   CodeAction,
   CodeActionKind,
   WorkspaceEdit,

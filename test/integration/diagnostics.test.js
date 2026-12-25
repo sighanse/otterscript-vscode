@@ -322,7 +322,9 @@ describe("quick fixes", () => {
     assert.ok(action.edit);
     await vscode.workspace.applyEdit(action.edit);
     assert.equal(document.getText().replace(/\r\n/g, "\n"),
-      "Log-Information a;\n\nmodule NoSuchThing<$name, out $Result>\n{\n}\n\ncall NoSuchThing(name: a, Result => $r);\n");
+      "Log-Information a;\n\nmodule NoSuchThing<$name, out $Result>\n{\n    \n}\n\ncall NoSuchThing(name: a, Result => $r);\n");
+    const { active, isEmpty } = /** @type {vscode.TextEditor} */ (vscode.window.activeTextEditor).selection;
+    assert.deepEqual([active.line, active.character, isEmpty], [4, 4, true], "the cursor is in the module's body");
     assert.deepEqual((await refreshDiagnostics(document)).filter((d) => codeOf(d) !== "unused-variable"), []);
   });
 });

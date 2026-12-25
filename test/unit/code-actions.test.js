@@ -577,8 +577,14 @@ describe("createDeclareModuleAction", () => {
     const action = createDeclareModuleAction(document, document.positionAt(offset), () => modules);
     if (!action) return null;
     assert.equal(action.isPreferred, false);
-    const [[, , at, inserted]] = /** @type {any} */ (action.edit).edits;
-    return text.slice(0, document.offsetAt(at)) + inserted + text.slice(document.offsetAt(at));
+    const [[op, , { start }, snippet]] = /** @type {any} */ (action.edit).edits;
+    assert.equal(op, "snippet");
+    assert.match(snippet, /\{\r?\n\t\$0\r?\n\}/, "the cursor goes in the module's body");
+    // What it inserts: without the cursor's line, and with the escaped characters.
+    const inserted = snippet.replace(/\t\$0\r?\n/, "").replace(/\\([\\$}])/g, "$1");
+    assert.doesNotMatch(snippet.replace(/\\[\\$}]/g, "").replace("$0", ""), /\$/, "a '$' that isn't escaped is a snippet variable");
+    const at = document.offsetAt(start);
+    return text.slice(0, at) + inserted + text.slice(at);
   };
   /** @param {string} call - With its cursor; returns the module's first line */
   const header = (call) => created(call)?.split("\n")[0];

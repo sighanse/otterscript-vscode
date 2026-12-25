@@ -537,8 +537,9 @@ function moduleInsertionLine(lines, maskedLines, callLine) {
 /**
  * Declares the module that the `call` at `position` names and no file in the
  * workspace declares, with the call's arguments as its parameters, above the
- * statement the call is in. Not for a module with a named raft, and not in a
- * text template, whose code is between the text it writes.
+ * statement the call is in, and puts the cursor in its body. Not for a module
+ * with a named raft, and not in a text template, whose code is between the
+ * text it writes.
  *
  * This has no diagnostic to go by: a module that isn't found may well be on
  * the server.
@@ -571,7 +572,12 @@ function createDeclareModuleAction(document, position, listKnownModules) {
   const gap = line > 0 && document.lineAt(line - 1).text.trim() ? eol : "";
   const action = new vscode.CodeAction(`Create module '${target.name}'`, vscode.CodeActionKind.QuickFix);
   action.edit = new vscode.WorkspaceEdit();
-  action.edit.insert(document.uri, new vscode.Position(line, 0), `${gap}module ${target.name}${list}${eol}{${eol}}${eol}${eol}`);
+  // A snippet, to leave the cursor in the module's body: after a plain insert
+  // it would end up behind the `}`. VS Code turns the tab into the file's own
+  // indentation. The parameters' `$` would start a snippet variable.
+  const header = `module ${target.name}${list}`.replace(/[\\$}]/g, "\\$&");
+  const snippet = new vscode.SnippetString(`${gap}${header}${eol}{${eol}\t$0${eol}}${eol}${eol}`);
+  action.edit.set(document.uri, [vscode.SnippetTextEdit.insert(new vscode.Position(line, 0), snippet)]);
   action.isPreferred = false;
   return action;
 }
