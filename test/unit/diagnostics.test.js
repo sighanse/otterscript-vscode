@@ -620,10 +620,7 @@ describe("module calls", () => {
   it("stays fast with many unknown modules called and many known", () => {
     const known = Array.from({ length: 2000 }, (_, i) => elsewhere(`Module-${i.toString(36)}-abcdefgh`));
     const source = Array.from({ length: 2000 }, (_, i) => `call Mdule-${i.toString(36)}-zbcdefgh;`).join("\n");
-    const started = performance.now();
-    callIssues(source, known);
-    const elapsed = performance.now() - started;
-    assert.ok(elapsed < 2000, `took ${Math.round(elapsed)} ms`);
+    assertLinearTime(() => callIssues(source, known));
   });
 
   it("takes time in proportion to the number of calls", () => {
