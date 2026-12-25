@@ -152,8 +152,8 @@ current stable. The first run downloads each version into `.vscode-test/`
 npm run test:integration -- --label minimum   # or: --label stable
 ```
 
-Sanity runs both on Linux, and current stable on Windows too (the
-`integration-windows` job).
+Sanity runs both on Linux. On Windows it runs current stable, and the unit
+tests (the `integration-windows` job).
 
 To debug them, pick **Extension Tests** in the Run and Debug view. With the
 [Extension Test Runner](https://marketplace.visualstudio.com/items?itemName=ms-vscode.extension-test-runner)
