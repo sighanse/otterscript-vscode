@@ -740,11 +740,36 @@ describe("documentUsesTemplateTags", () => {
     assert.equal(documentUsesTemplateTags("close %> first\nthen open <%"), false);
   });
 
-  it("documented limitation: a '<%' after an unquoted # / // on its line is not seen", () => {
-    // Trade-off: this also keeps a plain .otter file whose comment shows a
-    // template example from being misdetected as a template.
-    assert.equal(documentUsesTemplateTags("heading # 3   <% if $x { %>y<% } %>"), false);
-    assert.equal(documentUsesTemplateTags("# example: <% foreach $x in @y { %>..<% } %>"), false);
+  it("is true for tags that all follow a # or //, or are all in quotes, in text that isn't a script", () => {
+    for (const text of [
+      "heading # 3   <% if $x { %>y<% } %>",
+      "See http://a.b/<% $x %> for more",
+      "# Release <% $Name %>\r\n\r\nOut now (finally",
+      "color #<% $c %>;\n{",
+      '<a href="<% $url %>">x (</a>',
+      '{\n  "text": "say \\"hi\\" <% $Name %>"\n}',
+      "If you like # <% $x %>\nread this",
+    ]) assert.equal(documentUsesTemplateTags(text), true, text);
+  });
+
+  it("is false for a script that only shows tags in its comments or strings", () => {
+    for (const text of [
+      "# example: <% foreach $x in @y { %>..<% } %>",
+      "# <% $x %>\nset $x = 1; # why\nLog-Information $x (",
+      "# <% $x %>\nif $x\n\n# then\n{\n",
+      "/* <%\n%> */\nForeach $x in @y {",
+      "} else { # <% $x %>",
+      '# <% $x %>\nset $x = "not closed',
+      "Copy-Files\n(\n  From: a, # <% $x %>\n  To: b\n);",
+    ]) assert.equal(documentUsesTemplateTags(text), false, text);
+  });
+
+  it("documented limitation: hidden tags are missed when a line of the text ends as a statement", () => {
+    assert.equal(documentUsesTemplateTags("a # <% $x %>\nfirst;\nsecond"), false);
+  });
+
+  it("takes time linear in the text when every tag is hidden", () => {
+    assert.equal(assertLinearTime(() => documentUsesTemplateTags("see # <% $x %>\nif this      \n\n".repeat(20000))), true);
   });
 
   it("is false for plain OtterScript", () => {

@@ -121,9 +121,10 @@ for the Web (vscode.dev, github.dev).
 Reviews keep finding these. Check a change against them before committing it:
 
 - **A template mistaken for a script.** `documentUsesTemplateTags` misses a
-  template whose only tags follow an unquoted `#` or `//`. A check may live
-  with that; anything that edits the text must not, as it would change what
-  the template writes: ask `mayUseTemplateTags`.
+  template whose tags all follow a `#` or `//` or are in quotes, when its text
+  looks like a script (a line ends with `;`). A check may live with that;
+  anything that edits the text must not, as it would change what the template
+  writes: ask `mayUseTemplateTags`.
 - **Work repeated for every match.** A scan of the document, a list of all
   modules or a comparison with every name, inside a loop over calls or
   variables, takes seconds on a long file. Build a `Map` once

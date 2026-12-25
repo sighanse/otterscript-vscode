@@ -1042,14 +1042,40 @@ function findTemplateTagDelimiters(maskedLine) {
 /**
  * Whether the document could be a text template: it has a `<%` and a `%>`
  * anywhere. For edits that would damage a template {@link
- * documentUsesTemplateTags} doesn't recognize, such as one whose tags all
- * follow an unquoted `#`; a script with both in a string merely misses out.
+ * documentUsesTemplateTags} takes for a script; a script with both in a string merely misses out.
  *
  * @param {string} text
  * @returns {boolean}
  */
 function mayUseTemplateTags(text) {
   return text.includes("<%") && text.includes("%>");
+}
+
+/** The start of a block's header, where its `{` may be on the next line. */
+const BLOCK_HEADER_REGEX = /^\s*(?:\}\s*)?(?:if|else|foreach|for|with|module|try|catch)\b/i;
+
+/**
+ * Whether a text's code, without its strings and comments, is a script's: a
+ * line ends with `;`, or a keyword's block opens. Also true when there is
+ * nothing to go by: no code at all, or a string or comment that never ends,
+ * which hides the rest.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function looksLikeScript(text) {
+  const state = createCodeScanState();
+  let hasCode = false;
+  let afterHeader = false;
+  for (const line of text.split(/\r?\n/)) {
+    const code = maskNonCodeSpans(line, state).trim();
+    if (!code) continue;
+    hasCode = true;
+    if (code.endsWith(";") || (afterHeader && code.startsWith("{"))) return true;
+    afterHeader = BLOCK_HEADER_REGEX.test(code);
+    if (afterHeader && code.includes("{")) return true;
+  }
+  return !hasCode || state.inString || state.inBlockComment || Boolean(state.swimDelimiter);
 }
 
 /** Code outside strings and comments that starts none, nor a tag delimiter: what {@link documentUsesTemplateTags} can skip. */
@@ -1062,16 +1088,15 @@ const PLAIN_CODE_REGEX = /[^"'<%>/#]+/y;
  * diagnostics engine calls it once per pass to decide whether to run
  * {@link maskOutsideTemplateTags} and the template-specific checks.
  *
- * KNOWN LIMITATION: this applies OtterScript comment rules
- * everywhere, but in a text template the content outside `<% %>` is literal
- * output (JSON, Markdown, ...), where `#` / `//` are not comments. So a `<%`
- * that appears *after* an unquoted `#` or `//` on the same line is masked away
- * here, and if every `<% %>` pair in the file is hidden that way the document
- * is never treated as template-aware. This trade-off is deliberate: it keeps a
- * plain `.otter` file whose *comment* shows a `<% ... %>` example (or a
- * commented-out template line) from being misdetected as a template and having
- * its real code blanked. Realistic templates put tags on their own line or
- * after JSON/text with no bare `#` / `//`, so this rarely bites.
+ * Those rules don't fit a template's literal text, where a `#`, a `//` or a
+ * quote starts nothing (`See http://host/<% $x %>`, `<a href="<% $x %>">`).
+ * So when every pair is hidden that way, the document is still a template
+ * unless its code {@link looksLikeScript looks like a script}, whose comment
+ * or string may show a tag as an example.
+ *
+ * KNOWN LIMITATION: a template with only hidden tags is missed when its text
+ * looks like a script, such as CSS (`color: red;`). That way round, as taking a
+ * script for a template would blank its code, and report nothing at all.
  *
  * @param {string} text - Full document text
  * @returns {boolean}
@@ -1102,7 +1127,7 @@ function documentUsesTemplateTags(text) {
       i = next;
     }
   }
-  return false;
+  return text.includes("%>", text.indexOf("<%") + 2) && !looksLikeScript(text);
 }
 
 /**

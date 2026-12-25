@@ -24,6 +24,7 @@
 - A string that ends in a backslash, such as `"C:\Temp\"`, is a whole string: OtterScript's escape character is the backtick. Before, it could give a false `unbalanced-symbol` error and hide mistakes in the lines after it
 - An apostrophe in unquoted text, such as `Arguments: it's fine`, no longer starts a string
 - The name of a resource or feed in a value, such as `From: global::AzureCreds`, is no longer reported as an unknown namespace
+- A text template whose tags all follow a `#` or `//`, such as in a URL, or are all in quotes (`<a href="<% $Url %>">`) is no longer checked as a script, which gave false "Unclosed" errors
 - In a text template, an escaped tag (``<`% ... %>``) no longer gives an "Unexpected '%>'" error
 - Argument names are suggested in calls of a module whose name has an underscore, such as `call Deploy_App(`
 - Reindent Lines, and the indentation of pasted lines and new ones, follow a script's brackets: a closing `}` goes back out, the `{` on the line after `if` or `foreach` lines up with it, and the arguments in a multi-line call are indented

@@ -1467,6 +1467,17 @@ describe("updateDiagnostics — keywords in any casing, as Otter accepts them", 
   }
 });
 
+describe("updateDiagnostics — a template whose tags all follow a # or //", () => {
+  it("is checked as a template: its text isn't code", () => {
+    for (const source of [
+      "See http://a.b/<% $x %>\n{ it's (text",
+      "# Release <% if $x { %>\nNow (finally\n# <% } else { %>\nLater\n# <% } %>",
+    ]) assert.deepEqual(diagnose(source), [], source);
+    assert.deepEqual(diagnose("# Notes <% if $x %>").map((d) => d.code), [], "nothing but a comment");
+    assert.ok(diagnose("Notes # <% if $x %>\ntext").some((d) => d.code === "template-missing-brace"));
+  });
+});
+
 describe("updateDiagnostics — unused variables", () => {
   /**
    * Each unused-variable diagnostic in `source` as `line:start-end`.
