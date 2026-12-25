@@ -1,0 +1,38 @@
+name: Pre-commit
+
+# Runs the hooks of .pre-commit-config.yaml on every file, for whoever hasn't
+# installed them: whitespace, merge markers, private keys, large files, ...
+# Hooks with a workflow of their own are skipped (SKIP below). A hook added to
+# the configuration runs here too unless it's added there.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [ opened, synchronize, reopened ] # Skip closed PRs
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pre-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # pipx and Python come with the runner. Dependabot doesn't raise this
+      # version; do it by hand now and then.
+      - name: Run the hooks
+        run: pipx run pre-commit==4.7.0 run --all-files --show-diff-on-failure
+        env:
+          # ESLint and the grammar sync run in Sanity, the linters in Actionlint
+          # and Markdownlint. no-commit-to-branch is about local commits.
+          SKIP: eslint,check-lang-sync,actionlint,zizmor,markdownlint-cli2,no-commit-to-branch
