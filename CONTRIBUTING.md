@@ -141,6 +141,13 @@ Every change in behavior comes with tests:
 - Sanity fails when the unit tests cover less of `src/` than the limits in
   `package.json`'s `test:cov`.
 
+### Everything at once
+
+`npm run check:all` runs `npm run check`, the integration tests on both VS Code
+versions and the web tests at the same time, in well under a minute once
+everything is downloaded, and prints the output of what fails. It needs what
+the two sections below describe, and `xvfb` on Linux without a display.
+
 ### Integration tests
 
 `npm run test:integration` runs `test/integration/` inside real VS Code, once on

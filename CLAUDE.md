@@ -44,6 +44,8 @@ for the Web (vscode.dev, github.dev).
 - **Run `npm run check` before every commit**, and fix what it reports. It runs
   ESLint, the type check, the generated-data checks and the unit tests. The
   pre-commit hooks don't run in GitHub Actions, so nothing else catches it.
+  Locally, `npm run check:all` also runs the integration and web tests: use it
+  before pushing a change to what the extension does.
 - **Never edit generated files by hand**: `src/inedo-reference-data.js`,
   `src/adaptivecard-data.js` and the name lists in
   `syntaxes/otterscript.tmLanguage.json`. Change their source and regenerate
