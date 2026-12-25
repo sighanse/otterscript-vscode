@@ -241,4 +241,5 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
 
 ## Questions
 
-Open an issue if you're unsure about a change.
+Ask in [Discussions](https://github.com/sighanse/otterscript-vscode/discussions)
+if you're unsure about a change.

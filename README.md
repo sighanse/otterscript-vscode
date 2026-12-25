@@ -31,7 +31,7 @@ This extension started as a learning project while implementing [custom webhook 
 
 ## Status
 
-Early-stage and in active development; features may change. Developed and tested mainly against **ProGet** — OtterScript is shared with Otter and BuildMaster, but their product-specific constructs are less tested. See the [CHANGELOG](https://github.com/sighanse/otterscript-vscode/blob/main/CHANGELOG.md) for release notes.
+In active development. Developed and tested mainly against **ProGet** — OtterScript is shared with Otter and BuildMaster, but their product-specific constructs are less tested. See the [CHANGELOG](https://github.com/sighanse/otterscript-vscode/blob/main/CHANGELOG.md) for release notes.
 
 ## What this extension does NOT do
 
@@ -50,7 +50,7 @@ If hover or completion doesn't appear, check that the language mode in the statu
 All features are enabled by default and can be toggled individually:
 
 - `otterscript.completion.enable` — completion suggestions
-- `otterscript.signatureHelp.enable` — signature help for functions and operations
+- `otterscript.signatureHelp.enable` — signature help for functions, operations and module calls
 - `otterscript.hover.enable` — hover documentation
 - `otterscript.codeLens.enable` — CodeLens reference counts above module declarations
 - `otterscript.workspaceSymbols.enable` — modules in Go to Symbol in Workspace (`Ctrl+T`); cross-file module navigation works either way

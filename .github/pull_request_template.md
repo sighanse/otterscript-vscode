@@ -15,6 +15,7 @@
 - [ ] Language Data (src/language-data.js)
 - [ ] Tests
 - [ ] Documentation
+- [ ] CI / dependencies
 - [ ] Other
 
 ## Related Issue
