@@ -104,6 +104,30 @@ for the Web (vscode.dev, github.dev).
 - A text template's `<% %>` tag can write anything, so the JSON check
   (`src/json-check.js`) reports nothing right after one.
 
+## Bugs that keep coming back
+
+Reviews keep finding these. Check a change against them before committing it:
+
+- **A template mistaken for a script.** `documentUsesTemplateTags` misses a
+  template whose only tags follow an unquoted `#` or `//`. A check may live
+  with that; anything that edits the text must not, as it would change what
+  the template writes: ask `mayUseTemplateTags`.
+- **Work repeated for every match.** A scan of the document, a list of all
+  modules or a comparison with every name, inside a loop over calls or
+  variables, takes seconds on a long file. Build a `Map` once
+  (`createModuleLookup`), and limit how many names are compared
+  (`createModuleSuggester`). Test it with `assertLinearTime`; Sanity measures
+  coverage, which can make a tight loop over 20 times slower than here.
+- **Old text from disk.** A file open in the editor may have unsaved changes,
+  and the file watcher reports a save late: the open document's text wins
+  (`indexModuleFile`).
+- **Names matched too narrowly.** Module and argument names may hold `-` and
+  `_`: `[A-Za-z][\w-]*`. The same name is matched in several places
+  (diagnostics, quick fixes, completion): change them together.
+- **Only the tidy layout tested.** Also try the call or bracket split over
+  lines, a string or comment after an opening bracket, a quote or apostrophe
+  that nothing closes, and the same argument twice.
+
 ## Pull requests and reviews
 
 When asked on a pull request (`@claude ...`):

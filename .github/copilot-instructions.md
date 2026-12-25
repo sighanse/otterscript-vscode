@@ -14,6 +14,12 @@ Flag a pull request that breaks any of these:
 - **OtterScript:** variable, module and argument names compare case-insensitively; an output argument is `Name => $variable`; operations are looked up with `lookupOperation(name, namespace)`. Docs links (`docUrls`) come from the generator, never from names.
 - **Script text** is read through `maskNonCodeSpans` (`src/scanner.js`), which blanks strings and comments but keeps offsets. `scanner.js`, `json-check.js` and `json-view.js` never require `vscode`.
 - **Providers** return `[]` or `null` and never throw, except rename, which refuses with an `Error` whose message VS Code shows. `activate()` stays light; disposables go in `context.subscriptions`.
+- **Bugs that keep coming back** (details in `CLAUDE.md`):
+  - An edit to the text guarded by `documentUsesTemplateTags` instead of `mayUseTemplateTags`, which also covers templates the first one misses.
+  - A document scan, a list of all modules or a comparison with every name inside a loop over calls or variables.
+  - A file read from disk while it is open in the editor with other text.
+  - A module or argument name matched without `-` or `_`.
+  - Tests that cover only the tidy layout: no call split over lines, unclosed quote or repeated argument.
 - **Tests:** unit tests in `test/unit/<module>.test.js` (`properties.test.js`, fast-check over every provider, is the one cross-module file); behavior in VS Code in `test/integration/`; `test/web/` for what the browser bundle needs. A bug fix comes with a test that fails without it.
 - **CHANGELOG:** user-visible changes only, under `[Unreleased]`. **README** covers new settings, diagnostics and features.
 - **Code:** JSDoc with matching `@param`/`@returns` on every function; comments say why. Logging goes through `log` (`src/helpers.js`), never `console`.
