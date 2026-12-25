@@ -57,7 +57,8 @@
   "categories": [
     "Programming Languages",
     "Snippets",
-    "Linters"
+    "Linters",
+    "Formatters"
   ],
   "keywords": [
     "otterscript",
@@ -286,6 +287,17 @@
                 "hint"
               ],
               "markdownDescription": "`break;` or `continue;` with no `foreach` around it, which only logs a warning. Not reported in a module, as its call may be in a loop."
+            },
+            "orphaned-block": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "An `else` that doesn't follow an `if` block, or a `catch` that doesn't follow a `try` block. Often a `}` is missing or misplaced before it."
             },
             "duplicate-map-key": {
               "type": "string",

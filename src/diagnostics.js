@@ -47,6 +47,7 @@ const {
   maskNonCodeSpans,
   maskOutsideTemplateTags,
   maskTemplateStrings,
+  mayUseTemplateTags,
   MODULE_DECLARATION_REGEX,
   namespaceBefore,
   splitSignatureParameters,
@@ -914,6 +915,7 @@ const DIAGNOSTIC_CODES = Object.freeze([
   "misplaced-global",
   "nested-lock",
   "break-outside-loop",
+  "orphaned-block",
   "duplicate-map-key",
   "duplicate-module",
   "unknown-module",
@@ -987,10 +989,32 @@ function applyDiagnosticRules(issues, rules) {
 }
 
 /**
- * What surrounds a statement, for {@link findMisplacedStatementDiagnostics}.
+ * What surrounds a statement, for {@link findMisplacedStatementDiagnostics};
+ * `keyword` is what {@link blockKeyword} gives.
  *
- * @typedef {{ inModule: boolean, inLoop: boolean, inLock: boolean }} BlockContext
+ * @typedef {{ keyword: string | null, inModule: boolean, inLoop: boolean, inLock: boolean }} BlockContext
  */
+
+/**
+ * The block each of these can only follow.
+ * @type {ReadonlyMap<string, string>}
+ */
+const CONTINUED_BLOCKS = new Map([["else", "if"], ["catch", "try"]]);
+
+/**
+ * The keyword of a block, lower-cased; `else if` counts as an `if`, since an
+ * `else` may follow it. Null when the header starts with anything else: a
+ * statement without its `;` before the keyword (`set $x = 1` above an `if`)
+ * hides which block it is.
+ *
+ * @param {string} header - The text before the block's `{`, trimmed
+ * @returns {string | null}
+ */
+function blockKeyword(header) {
+  if (!header) return "";
+  if (/^else\s+if\b/i.test(header)) return "if";
+  return /^(?:if|else|try|catch|foreach|for|with|module)\b/i.exec(header)?.[0].toLowerCase() ?? null;
+}
 
 /**
  * Statements that Inedo's specification allows only in some places:
@@ -1001,6 +1025,8 @@ function applyDiagnosticRules(issues, rules) {
  *   run and that no `try` catches
  * - `break-outside-loop`: `break;` or `continue;` with no `foreach` around
  *   it, which only logs a warning
+ * - `orphaned-block`: an `else` that doesn't follow an `if` block, or a
+ *   `catch` that doesn't follow a `try` one
  *
  * A module's body runs where it is called, so what surrounds its declaration
  * says nothing about it, and a `break` in it may end the caller's loop.
@@ -1034,11 +1060,17 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
 
   const code = blankBracedVariables(maskedText);
   /** @type {BlockContext} */
-  let context = { inModule: false, inLoop: false, inLock: false };
+  let context = { keyword: "", inModule: false, inLoop: false, inLock: false };
   /** @type {BlockContext[]} */
   const outer = [];
   // Whether a statement other than a global declaration comes before this one.
   let hasStatement = false;
+  // The keyword of the block right before this statement: "" when another
+  // statement is, null when it isn't known (an unmatched `}`). Not used in
+  // what may be a template, as `code` may lack some of its tags.
+  const mayBeTemplate = mayUseTemplateTags(text);
+  /** @type {string | null} */
+  let previous = "";
   let start = 0;
   for (const { index: end, 0: symbol } of code.matchAll(/[{};]/g)) {
     // The statement, or the block's header, that ends here.
@@ -1061,6 +1093,11 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
       report(wordStart, word, `'${word}' outside a 'foreach' block does nothing but log a warning.`, "break-outside-loop");
     }
 
+    const continued = CONTINUED_BLOCKS.get(word.toLowerCase());
+    if (symbol === "{" && continued && previous !== null && previous !== continued && !mayBeTemplate) {
+      report(wordStart, word, `'${word}' without ${continued === "if" ? "an" : "a"} '${continued}' block right before it.`, "orphaned-block");
+    }
+
     if (symbol === "{") {
       const lock = locks.get(end);
       if (lock && context.inLock) {
@@ -1068,11 +1105,22 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
           "A 'lock' block inside another one ends the run with an error. Lock only the outer block.", "nested-lock");
       }
       outer.push(context);
+      const keyword = blockKeyword(trimmed);
       context = word === "module"
-        ? { inModule: true, inLoop: false, inLock: false }
-        : { inModule: context.inModule, inLoop: context.inLoop || word === "foreach", inLock: context.inLock || lock !== undefined };
+        ? { keyword, inModule: true, inLoop: false, inLock: false }
+        : {
+          keyword,
+          inModule: context.inModule,
+          inLoop: context.inLoop || word === "foreach",
+          inLock: context.inLock || lock !== undefined,
+        };
+      previous = "";
     } else if (symbol === "}") {
-      context = outer.pop() ?? context;
+      const parent = outer.pop();
+      previous = parent ? context.keyword : null;
+      context = parent ?? context;
+    } else if (trimmed) {
+      previous = "";
     }
   }
   return issues;

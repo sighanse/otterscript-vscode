@@ -1377,8 +1377,41 @@ describe("updateDiagnostics — statements out of place", () => {
     assert.deepEqual(where("Log-Information break;\nset $x = ${break};", "break-outside-loop"), []);
   });
 
+  it("orphaned-block: an else without its if, or a catch without its try", () => {
+    assert.deepEqual(where("else { }", "orphaned-block"), ["0:0-4"]);
+    assert.deepEqual(where("if $a {\n}\nwarn;\nelse {\n}", "orphaned-block"), ["3:0-4"]);
+    assert.deepEqual(where("if $a { } else { } else { }", "orphaned-block"), ["0:19-23"], "a second else");
+    assert.deepEqual(where("try { } else { }\nif $a { } catch { }", "orphaned-block"), ["0:8-12", "1:10-15"], "each other's");
+    assert.deepEqual(where("if $a {\n  warn;\nelse {\n}\n}", "orphaned-block"), ["2:0-4"], "the '}' before it is missing");
+    assert.deepEqual(where("foreach $a in @b { } catch { }", "orphaned-block"), ["0:21-26"]);
+    const [d] = only("catch { }", "orphaned-block");
+    assert.equal(d.message, "'catch' without a 'try' block right before it.");
+    assert.equal(d.severity, DiagnosticSeverity.Warning);
+  });
+
+  it("orphaned-block: leaves whole statements alone, whatever stands between their blocks", () => {
+    for (const source of [
+      "if $a { } else { }",
+      "if $a\n{\n}\n# why\nelse\n{\n  if $b { warn; } else { try { } catch { } }\n}",
+      "if $a { } else if $b { } else { }",
+      "try { warn } /* } */ catch { error; }",
+      "IF $a { } Else { }",
+      "if ${a b} { } else { }",
+      "module M {\n  if $a { } else { }\n}\nif $a { } else { }",
+      "Log-Information else { };",
+      'set $x = "else {";',
+    ]) assert.deepEqual(where(source, "orphaned-block"), [], source);
+    assert.deepEqual(where("if $a { } } else { }", "orphaned-block"), [], "unbalanced already");
+    assert.deepEqual(where("set $x = 1\nif $a { } else { }", "orphaned-block"), [], "only a ';' is missing");
+  });
+
   it("checks no template, where only if and foreach work", () => {
     assert.deepEqual(diagnose("<% foreach $a in @b { %>$a<% if $a == 1 { break; } %><% } %><% break; %>").map((d) => d.code), []);
+  });
+
+  it("orphaned-block: checks no text that may be a template", () => {
+    const source = "See http://a.b/<% if $a { %>\nx; y\n<% } else { %>\nz\n<% } %>";
+    assert.deepEqual(where(source, "orphaned-block"), []);
   });
 
   it("survives unmatched braces and takes time linear in the nesting", () => {
