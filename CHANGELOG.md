@@ -5,6 +5,7 @@
 ### Added
 
 - Checks of module calls, against the module's declaration in the same file or another one in the workspace, each with a quick fix: a missing argument for a parameter without a default (`missing-required-argument`, a warning), an argument the module doesn't declare (`unknown-argument`, a warning), and a module name that looks like a typo of a declared one (`unknown-module`, a hint)
+- **Create module** in the lightbulb on a `call` of a module that no file in the workspace declares: declares it above the call, with the call's arguments as its parameters
 - Format Document and Format Selection: correct a script's indentation, and nothing else. Lines inside a string stay as they are, arguments aligned by hand stay aligned, and text templates (`<% %>`) and scripts whose brackets don't match are left alone. If you have `editor.formatOnSave` on, scripts are now formatted on save; `otterscript.formatting.enable` turns formatting off
 
 ### Fixed

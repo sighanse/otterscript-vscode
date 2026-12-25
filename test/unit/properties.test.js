@@ -273,8 +273,12 @@ describe("the document-wide providers, on any text", () => {
       const document = makeDocument(text);
       const diagnostics = diagnose(document);
       for (const d of diagnostics) assertRangeInDocument(document, d.range, `diagnostic ${d.code?.value}`);
-      for (const action of fixes.quickFixes.provideCodeActions(document, undefined, { diagnostics })) {
-        if (action.edit) assertEditsInDocument(document, action.edit, `quick fix "${action.title}"`);
+      // The cursor on every call, for the action that goes by it.
+      const cursors = [0, ...[...text.matchAll(/\bcall\s+(?=\w)/g)].map((m) => m.index + m[0].length)];
+      for (const position of cursors.map((offset) => document.positionAt(offset))) {
+        for (const action of fixes.quickFixes.provideCodeActions(document, new stub.Range(position, position), { diagnostics })) {
+          if (action.edit) assertEditsInDocument(document, action.edit, `quick fix "${action.title}"`);
+        }
       }
     }), RUN);
   });

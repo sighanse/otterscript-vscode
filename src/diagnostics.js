@@ -687,6 +687,29 @@ function missingArgumentMessage(callee, missing) {
 const MODULE_CALL_REGEX = /(?<![$@%\w-])call\s+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/g;
 
 /**
+ * The `call`s in `maskedText` of a module without a named raft
+ * (`call Raft::Name`), which can't be looked up in the workspace: the name
+ * and its offset, the offset of the `(` (-1 when there is none), and whether
+ * the call ends right after the name (`bare`: `call Name;`). With neither, the
+ * call is still being typed.
+ *
+ * @param {string} maskedText - Strings and comments blanked
+ * @returns {{ name: string, start: number, open: number, bare: boolean }[]}
+ */
+function findModuleCalls(maskedText) {
+  const moduleCalls = [];
+  for (const match of maskedText.matchAll(MODULE_CALL_REGEX)) {
+    const [whole, raft, name] = match;
+    const end = /** @type {number} */ (match.index) + whole.length;
+    // `call` in an unquoted argument (`Log-Information please call Bob;`).
+    if (raft || !isStatementStart(maskedText, /** @type {number} */ (match.index))) continue;
+    const next = /^\s*([(;])/.exec(maskedText.slice(end, end + 200));
+    moduleCalls.push({ name, start: end - name.length, open: next?.[1] === "(" ? end + next[0].length - 1 : -1, bare: next?.[1] === ";" });
+  }
+  return moduleCalls;
+}
+
+/**
  * The module's name closest to `name`, when `name` looks like a typo of it.
  * Not one that differs only in its numbers: `Deploy-Web2` next to a
  * `Deploy-Web1` is a module of its own, not a slip.
@@ -733,15 +756,7 @@ function moduleArguments(params) {
 function findModuleCallDiagnostics(document, maskedText, text, listKnownModules) {
   /** @type {vscode.Diagnostic[]} */
   const issues = [];
-  const moduleCalls = [];
-  for (const match of maskedText.matchAll(MODULE_CALL_REGEX)) {
-    const [whole, raft, name] = match;
-    const end = /** @type {number} */ (match.index) + whole.length;
-    // `call` in an unquoted argument (`Log-Information please call Bob;`).
-    if (raft || !isStatementStart(maskedText, /** @type {number} */ (match.index))) continue;
-    const next = /^\s*([(;])/.exec(maskedText.slice(end, end + 200));
-    moduleCalls.push({ name, start: end - name.length, open: next?.[1] === "(" ? end + next[0].length - 1 : -1, bare: next?.[1] === ";" });
-  }
+  const moduleCalls = findModuleCalls(maskedText);
   if (moduleCalls.length === 0) return issues;
 
   // Asked for only when needed: the first time, this has the workspace read.
@@ -1521,8 +1536,11 @@ module.exports = {
   createUnbalancedDiagnostic,
   findDuplicateMapKeyDiagnosticsFromMasked,
   findArgumentProblems,
+  findModuleCalls,
   getDiagnosticCode,
+  hasArgumentText,
   moduleArguments,
+  OPERATION_ARGUMENT_NESTING,
   parseCallArguments,
   updateDiagnostics,
 };

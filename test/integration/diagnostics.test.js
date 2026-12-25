@@ -307,4 +307,20 @@ describe("quick fixes", () => {
       assert.ok(titles.some((t) => t.includes(title)), `${code}: ${titles.join(", ")}`);
     }
   });
+
+  it("creates a module that doesn't exist from a call of it", async () => {
+    const document = await openContent("Log-Information a;\n\ncall NoSuchThing(name: a, Result => $r);\n");
+    const range = new vscode.Range(positionOf(document, "NoSuchThing"), positionOf(document, "NoSuchThing"));
+    // Offered once the workspace's modules have been read.
+    const action = await waitFor(async () => {
+      /** @type {vscode.CodeAction[]} */
+      const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", document.uri, range);
+      return actions.find((a) => a.title === "Create module 'NoSuchThing'");
+    }, "the action");
+    assert.ok(action.edit);
+    await vscode.workspace.applyEdit(action.edit);
+    assert.equal(document.getText().replace(/\r\n/g, "\n"),
+      "Log-Information a;\n\nmodule NoSuchThing<$name, out $Result>\n{\n}\n\ncall NoSuchThing(name: a, Result => $r);\n");
+    assert.deepEqual((await refreshDiagnostics(document)).filter((d) => codeOf(d) !== "unused-variable"), []);
+  });
 });
