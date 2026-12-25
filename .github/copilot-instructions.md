@@ -29,4 +29,4 @@ Flag a pull request that breaks any of these:
 
 ## Validation
 
-`npm run check` (lint, types, generated data, CHANGELOG, bundle contents, unit tests) must pass. Sanity also runs the integration tests (VS Code 1.85 and stable) and the web tests.
+`npm run check` (lint, types, generated data, CHANGELOG, bundle contents, unit tests) must pass. Sanity also runs the integration tests (VS Code 1.85 and stable on Linux, stable on Windows) and the web tests.

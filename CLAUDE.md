@@ -49,6 +49,9 @@ for the Web (vscode.dev, github.dev).
   `syntaxes/otterscript.tmLanguage.json`. Change their source and regenerate
   (see CONTRIBUTING.md).
 - **Don't bump the version, tag or publish** unless asked.
+- **zizmor's version is pinned twice**: `.github/workflows/actionlint.yml` and
+  `.pre-commit-config.yaml`. Raise both together; `build.test.js` checks they
+  agree.
 - **CHANGELOG.md lists only what users of the extension notice**, under
   `[Unreleased]`, compared with the last released version: no entries for
   tests, tooling, CI, dependencies or refactoring, and none for fixes to
