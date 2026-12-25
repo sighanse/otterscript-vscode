@@ -297,7 +297,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "An `else` that doesn't follow an `if` block, or a `catch` that doesn't follow a `try` block. Often a `}` is missing or misplaced before it."
+              "markdownDescription": "An `else` that doesn't follow an `if` block, or a `catch` that doesn't follow a `try` block. It is a script error, often from a missing or misplaced `}` before it."
             },
             "duplicate-map-key": {
               "type": "string",

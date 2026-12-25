@@ -90,8 +90,11 @@ for the Web (vscode.dev, github.dev).
 - The escape character is the backtick, so `"C:\Temp\"` is a whole string. A
   backslash escapes a quote only in a template's literal text, which is often
   JSON (`closesProseString`). An apostrophe after a letter is text, in code too.
-- Tested in Otter: a `global` declaration after another statement is a script
-  error, and `=` in an `if` condition is accepted.
+- Tested in Otter: a `global` declaration after another statement and an `else`
+  without its `if` are script errors. `=` in an `if` condition, `else if`,
+  keywords in any casing (`If`) and the same argument given twice are accepted.
+- The grammar colors only lowercase keywords, on purpose: `If`, `Set` and
+  `Call` start ordinary sentences in a template's text.
 - An operation's output argument is written `Name => $variable`.
 - Quick fixes: a fix is preferred (so **Fix All** applies it) only when it
   isn't a guess, such as when only the casing differs.

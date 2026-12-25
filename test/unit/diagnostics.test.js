@@ -1386,7 +1386,7 @@ describe("updateDiagnostics — statements out of place", () => {
     assert.deepEqual(where("foreach $a in @b { } catch { }", "orphaned-block"), ["0:21-26"]);
     const [d] = only("catch { }", "orphaned-block");
     assert.equal(d.message, "'catch' without a 'try' block right before it.");
-    assert.equal(d.severity, DiagnosticSeverity.Warning);
+    assert.equal(d.severity, DiagnosticSeverity.Error, "Otter rejects the script");
   });
 
   it("orphaned-block: leaves whole statements alone, whatever stands between their blocks", () => {
@@ -1419,6 +1419,52 @@ describe("updateDiagnostics — statements out of place", () => {
     const source = "with lock=a {\n  foreach $i in @l { break; }\n".repeat(20000);
     assert.equal(assertLinearTime(() => only(source, "nested-lock")).length, 19999);
   });
+});
+
+describe("updateDiagnostics — a name that is also part of the keyword before it", () => {
+  /**
+   * @param {string} source
+   * @param {string} code
+   * @returns {number[]}
+   */
+  const columns = (source, code) => only(source, code).map((d) => d.range.start.character);
+
+  it("marks the name, not the keyword", () => {
+    assert.deepEqual(columns("if i == 1 { }", "missing-dollar"), [3]);
+    assert.deepEqual(columns("if ( f == 1) { }", "missing-dollar"), [5]);
+    assert.deepEqual(columns("module mod { }\nmodule mod { }", "duplicate-module"), [7]);
+  });
+});
+
+describe("updateDiagnostics — keywords in any casing, as Otter accepts them", () => {
+  const KEYWORDS = /(?<![\w$@%-])(?:if|else|foreach|with|module|call|global|set|try|catch|break|await|async|lock|raise-error)(?![\w-])/g;
+  /** @param {string} source */
+  const found = (source) => diagnose(source).map((d) => `${d.code}@${d.range.start.line}:${d.range.start.character}`).sort();
+
+  for (const source of [
+    "if x == 1 { }",
+    "if $a = 1 { }",
+    "if $a & $b { }",
+    "warn;\nglobal $x = $x;",
+    "with lock=a {\n  with lock=b { }\n}",
+    "break;",
+    "foreach $a in @b { break; }",
+    "module M<$a> { break; }\ncall M;\ncall M(b: 1, a: 2);",
+    "module M { }\nmodule M { }",
+    "module Deploy { }\ncall Deplyo;",
+    "set $x = 1;\ncall Raft::Other;",
+    "set $x = 1;\ncall Other;",
+    "with retyr=3 { }",
+    "with async=build { }\nawait biuld;",
+    "if $a { } else { }\ntry { } catch { }\nelse { }",
+    'raise-error "x";',
+  ]) {
+    it(source.replaceAll("\n", " "), () => {
+      const expected = found(source);
+      assert.deepEqual(found(source.replace(KEYWORDS, (word) => word[0].toUpperCase() + word.slice(1))), expected);
+      assert.deepEqual(found(source.replace(KEYWORDS, (word) => word.toUpperCase())), expected);
+    });
+  }
 });
 
 describe("updateDiagnostics — unused variables", () => {

@@ -329,9 +329,9 @@ function executionDirectiveContext(maskedPrefix) {
   // A braced variable's braces (`async=${token}`) aren't a block's.
   const text = blankBracedVariables(maskedPrefix);
   const statement = text.slice(Math.max(text.lastIndexOf("{"), text.lastIndexOf(";"), text.lastIndexOf("}")) + 1);
-  const awaitMatch = /^\s*await\s+([A-Za-z][A-Za-z0-9]*)?$/.exec(statement);
+  const awaitMatch = /^\s*await\s+([A-Za-z][A-Za-z0-9]*)?$/i.exec(statement);
   if (awaitMatch) return { kind: "await", typed: awaitMatch[1] ?? "" };
-  const withMatch = /^\s*with\s([\s\S]*)$/.exec(statement);
+  const withMatch = /^\s*with\s([\s\S]*)$/i.exec(statement);
   if (!withMatch) return null;
 
   const segments = withMatch[1].split(",");

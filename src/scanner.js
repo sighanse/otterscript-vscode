@@ -203,12 +203,16 @@ function findEmbeddedExpressionEnd(line, dollarIndex) {
  */
 const MODULE_NAME_TOKEN_REGEX = /[A-Za-z][\w-]*/;
 
-/** Matches a `module <Name>` declaration at line start and captures the name. */
-const MODULE_DECLARATION_REGEX = /^\s*module\s+([A-Za-z][\w-]*)/;
+/**
+ * Matches a `module <Name>` declaration at line start and captures the name.
+ * This and the `call` regexes below end with the name, which is where to find
+ * it: searching for it would find the `m` of the keyword in `module m`.
+ */
+const MODULE_DECLARATION_REGEX = /^\s*module\s+([A-Za-z][\w-]*)/i;
 /** Matches a `call [Raft::]<Name>` target and captures the module name. */
-const MODULE_CALL_TARGET_REGEX = /\bcall\s+(?:[A-Za-z][\w-]*::)?([A-Za-z][\w-]*)\b/;
+const MODULE_CALL_TARGET_REGEX = /\bcall\s+(?:[A-Za-z][\w-]*::)?([A-Za-z][\w-]*)\b/i;
 /** Global-flagged sibling of {@link MODULE_CALL_TARGET_REGEX} for `matchAll`. */
-const MODULE_CALL_TARGET_GLOBAL_REGEX = new RegExp(MODULE_CALL_TARGET_REGEX.source, "g");
+const MODULE_CALL_TARGET_GLOBAL_REGEX = new RegExp(MODULE_CALL_TARGET_REGEX.source, "gi");
 /**
  * A function call, for `matchAll`: sigil (group 1) and name (group 2), up to
  * its `(`. Not `<%`, nor a `%(` map literal.
@@ -514,7 +518,7 @@ function findExecutionDirectives(maskedText, text) {
   const withs = [];
   /** @type {AwaitStatement[]} */
   const awaits = [];
-  const keyword = /\b(with|await)\b/g;
+  const keyword = /\b(with|await)\b/gi;
   for (let match; (match = keyword.exec(maskedText));) {
     const start = match.index;
     // Not a word inside another (`$with`, `Do-with`) or a statement's text.
@@ -522,7 +526,7 @@ function findExecutionDirectives(maskedText, text) {
     if (!isStatementStart(maskedText, start)) continue;
     const after = start + match[0].length;
 
-    if (match[1] === "await") {
+    if (match[1].toLowerCase() === "await") {
       const tail = /^\s*([A-Za-z][A-Za-z0-9]*)?\s*;/.exec(maskedText.slice(after, after + 200));
       if (!tail) continue;
       const token = tail[1];
@@ -1140,7 +1144,7 @@ function findModuleDeclarations(text) {
     const match = MODULE_DECLARATION_REGEX.exec(masked);
     if (match) {
       const name = match[1];
-      const character = masked.indexOf(name, match.index);
+      const character = match.index + match[0].length - name.length;
       // Most lists end on the line they start on; without a `<` there, one
       // may still start on the next.
       const onLine = masked.includes("<") ? parseModuleHeader(masked) : null;

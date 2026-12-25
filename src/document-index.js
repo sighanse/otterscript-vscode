@@ -196,7 +196,7 @@ function buildModuleInfo(document) {
     // matchAll works on a copy of the regex, so its lastIndex needs no reset.
     for (const callMatch of maskedLineText.matchAll(MODULE_CALL_TARGET_GLOBAL_REGEX)) {
       const moduleName = callMatch[1];
-      const start = /** @type {number} */ (callMatch.index) + callMatch[0].indexOf(moduleName);
+      const start = /** @type {number} */ (callMatch.index) + callMatch[0].length - moduleName.length;
       const range = new vscode.Range(
         new vscode.Position(line, start),
         new vscode.Position(line, start + moduleName.length)

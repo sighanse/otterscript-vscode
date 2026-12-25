@@ -163,6 +163,7 @@ describe("hoverKeyword", () => {
   it("documents a keyword, also the two-word `force normal`", async () => {
     assert.match(markdown(await run(hoverKeyword, "if $x { }", "if")) ?? "", /if/);
     assert.equal(span(await run(hoverKeyword, "force normal;", "normal")), "0:0-12");
+    assert.equal(span(await run(hoverKeyword, "Force  Normal;", "Normal")), "0:0-13", "in any casing");
   });
 
   it("leaves other words to the others", async () => {

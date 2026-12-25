@@ -414,7 +414,7 @@ function createMissingArgumentFix(document, diagnostic, modules = []) {
   const nameStart = document.offsetAt(diagnostic.range.start) - base;
   const nameEnd = document.offsetAt(diagnostic.range.end) - base;
   const name = text.slice(nameStart, nameEnd);
-  const isModule = /\bcall\s+$/.test(masked.slice(0, nameStart));
+  const isModule = /\bcall\s+$/i.test(masked.slice(0, nameStart));
   const params = isModule ? calledModuleArguments(document, name, modules) : undefined;
   const open = /^\s*\(/.exec(masked.slice(nameEnd))?.[0].length;
   // `call Module;` has no parentheses to add them in, so it gets its own.

@@ -144,6 +144,16 @@ describe("findModuleReferences", () => {
 // getModuleCallReferencesByName
 // ============================================================
 
+describe("a module whose name is part of the keyword before it", () => {
+  it("is found at its name, so rename leaves the keyword alone", () => {
+    const doc = makeDoc("module mod { }\ncall mod;\nmodule a { }\ncall a;\ncall R::a;");
+    const starts = (/** @type {string} */ name) =>
+      findModuleReferences(doc, name, true).map(({ range }) => `${range.start.line}:${range.start.character}`).sort();
+    assert.deepEqual(starts("mod"), ["0:7", "1:5"]);
+    assert.deepEqual(starts("a"), ["2:7", "3:5", "4:8"]);
+  });
+});
+
 describe("getModuleCallReferencesByName", () => {
   it("returns all call references grouped by name (case-insensitively)", () => {
     const map = getModuleCallReferencesByName(makeDoc(["call A;", "call B;", "call a;"].join("\n")));

@@ -100,19 +100,19 @@ const DOCUMENTED_OPERATION_NAMESPACES = new Set([...Object.values(operationDocs)
  * @returns {vscode.Diagnostic | null} - Diagnostic if missing '$' found, null otherwise
  */
 function checkMissingDollar(line, lineIndex, nonVariableIdentifiers) {
-  const match = line.match(/^\s*if\s*(?:\(\s*)*([a-zA-Z][a-zA-Z0-9_]*)\s*(=|==|!=|<=|>=|<|>)/);
+  const match = line.match(/^(\s*if\s*(?:\(\s*)*)([a-zA-Z][a-zA-Z0-9_]*)\s*(?:==?|!=|<=?|>=?)/i);
 
   if (!match) return null;
 
-  const varName = match[1];
+  const [, before, varName] = match;
 
   // -- Skip known literals that don't need '$' (true, false, null)
   if (nonVariableIdentifiers.has(varName)) {
     return null;
   }
 
-  // -- Calculate exact position of variable name within the line
-  const varNameIndex = /** @type {number} */ (match.index) + match[0].indexOf(varName);
+  // Not searched for: in `if i == 1` that would find the keyword's `i`.
+  const varNameIndex = before.length;
   return lineDiagnostic(
     lineIndex, varNameIndex, varNameIndex + varName.length,
     `Missing '$' before variable: ${varName}. Use $${varName}`,
@@ -346,7 +346,7 @@ const VARIABLE_READER_OPERATION_REGEX =
   /(?<![\w-])(?:Apply-Template|BATCall|OSCall|OSExec|PSCall|PSEnsure|PSVerify|PYCall|PYEnsure|PYExec|PYVerify|SHCall|SHEnsure2|SHExec|SHVerify2)(?![\w-])|\bImportVariables\s*:/i;
 
 /** A `call` of a raft's module (`call MyRaft::Shared`), declared in another script. */
-const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/;
+const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/i;
 
 /**
  * Whether code the file doesn't contain may read its variables, so that a
@@ -428,7 +428,7 @@ function findDuplicateModuleDiagnostics(document, maskedLines) {
     const match = MODULE_DECLARATION_REGEX.exec(line);
     if (!match) return;
     const name = match[1];
-    const character = line.indexOf(name, match.index);
+    const character = match.index + match[0].length - name.length;
     const range = new vscode.Range(lineIndex, character, lineIndex, character + name.length);
     const first = firsts.get(name.toLowerCase());
     if (!first) {
@@ -698,7 +698,7 @@ function missingArgumentMessage(callee, missing) {
  * A `call`, with the raft (group 1) and the module (group 2), on one line, as
  * the module references are found (see `getModuleInfo` in document-index.js).
  */
-const MODULE_CALL_REGEX = /(?<![$@%\w-])call[ \t]+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/g;
+const MODULE_CALL_REGEX = /(?<![$@%\w-])call[ \t]+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/gi;
 
 /**
  * The `call`s in `maskedText` of a module without a named raft
@@ -1025,8 +1025,9 @@ function blockKeyword(header) {
  *   run and that no `try` catches
  * - `break-outside-loop`: `break;` or `continue;` with no `foreach` around
  *   it, which only logs a warning
- * - `orphaned-block`: an `else` that doesn't follow an `if` block, or a
- *   `catch` that doesn't follow a `try` one
+ * - `orphaned-block`, an error: an `else` that doesn't follow an `if` block,
+ *   or a `catch` that doesn't follow a `try` one, which Otter rejects
+ *   ('Unexpected keyword')
  *
  * A module's body runs where it is called, so what surrounds its declaration
  * says nothing about it, and a `break` in it may end the caller's loop.
@@ -1078,24 +1079,26 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
     const trimmed = statement.trim();
     const wordStart = start + statement.length - statement.trimStart().length;
     const word = /^[A-Za-z][\w-]*/.exec(trimmed)?.[0] ?? "";
+    const keyword = word.toLowerCase();
     start = end + 1;
 
-    if (word === "global" && /^global\s+[$@%_]/.test(trimmed)) {
+    if (keyword === "global" && /^global\s+[$@%_]/i.test(trimmed)) {
       if (hasStatement || outer.length > 0) {
         report(wordStart, word,
           "A global declaration must come before every other statement: here it's a script error, and the script doesn't run. Move it to the top, or use 'set global'.",
           "misplaced-global", vscode.DiagnosticSeverity.Error);
       }
-    } else if ((trimmed || symbol === "{") && word !== "module" && !context.inModule) {
+    } else if ((trimmed || symbol === "{") && keyword !== "module" && !context.inModule) {
       hasStatement = true;
     }
-    if ((trimmed === "break" || trimmed === "continue") && symbol === ";" && !context.inLoop && !context.inModule) {
+    if (/^(?:break|continue)$/i.test(trimmed) && symbol === ";" && !context.inLoop && !context.inModule) {
       report(wordStart, word, `'${word}' outside a 'foreach' block does nothing but log a warning.`, "break-outside-loop");
     }
 
-    const continued = CONTINUED_BLOCKS.get(word.toLowerCase());
+    const continued = CONTINUED_BLOCKS.get(keyword);
     if (symbol === "{" && continued && previous !== null && previous !== continued && !mayBeTemplate) {
-      report(wordStart, word, `'${word}' without ${continued === "if" ? "an" : "a"} '${continued}' block right before it.`, "orphaned-block");
+      report(wordStart, word, `'${word}' without ${continued === "if" ? "an" : "a"} '${continued}' block right before it.`,
+        "orphaned-block", vscode.DiagnosticSeverity.Error);
     }
 
     if (symbol === "{") {
@@ -1105,13 +1108,13 @@ function findMisplacedStatementDiagnostics(document, maskedText, text) {
           "A 'lock' block inside another one ends the run with an error. Lock only the outer block.", "nested-lock");
       }
       outer.push(context);
-      const keyword = blockKeyword(trimmed);
-      context = word === "module"
-        ? { keyword, inModule: true, inLoop: false, inLock: false }
+      const block = blockKeyword(trimmed);
+      context = block === "module"
+        ? { keyword: block, inModule: true, inLoop: false, inLock: false }
         : {
-          keyword,
+          keyword: block,
           inModule: context.inModule,
-          inLoop: context.inLoop || word === "foreach",
+          inLoop: context.inLoop || block === "foreach",
           inLock: context.inLock || lock !== undefined,
         };
       previous = "";
@@ -1360,7 +1363,7 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
  *   an `if` statement
  */
 function findIfConditionEnd(line) {
-  const start = /^\s*if\b/.exec(line);
+  const start = /^\s*if\b/i.exec(line);
   if (!start) return -1;
   let depth = 0;
   for (let i = start[0].length; i < line.length; i++) {
@@ -1553,7 +1556,7 @@ function findDocumentDiagnostics(document, ctx, listKnownModules) {
 
       if (
         name.includes("-") &&
-        !lookupOwn(keywordDocs, name) &&
+        !lookupOwn(keywordDocs, name.toLowerCase()) &&
         !lookupOperation(name)
       ) {
         const start = match.index;

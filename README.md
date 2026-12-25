@@ -98,7 +98,7 @@ when no folder is open).
 | `misplaced-global` | `global $x = 1;` after another statement or in a block, which is a script error |
 | `nested-lock` | `with lock` inside another `with lock` block, which ends the run with an error |
 | `break-outside-loop` | `break` or `continue` with no `foreach` around it |
-| `orphaned-block` | `else` without an `if` block right before it, or `catch` without a `try` block |
+| `orphaned-block` | `else` without an `if` block right before it, or `catch` without a `try` block, which is a script error |
 | `duplicate-map-key` | The same key twice in a `%(...)` map |
 | `duplicate-module` | Two modules with the same name in one file |
 | `unknown-module` | `call` of a module that no file in the workspace declares, when one has a similar name, e.g. `call Deplyo` with a module `Deploy` (a hint) |
