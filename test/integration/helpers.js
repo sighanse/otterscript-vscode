@@ -14,8 +14,8 @@ const vscode = require("vscode");
 /** `publisher.name` from package.json. */
 const EXTENSION_ID = "sighanse.otterscript-vscode";
 
-/** The fixture folder opened as the test workspace. */
-const WORKSPACE_DIR = path.resolve(__dirname, "workspace");
+/** The folder opened as the test workspace: the fixture, or a copy of it (see .vscode-test.mjs). */
+const WORKSPACE_DIR = process.env.OTTERSCRIPT_TEST_WORKSPACE ?? path.resolve(__dirname, "workspace");
 
 /** test/, where the manual-review `.otter` sample files live. */
 const SAMPLES_DIR = path.resolve(__dirname, "..");

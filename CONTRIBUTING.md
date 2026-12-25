@@ -141,6 +141,13 @@ Every change in behavior comes with tests:
 - Sanity fails when the unit tests cover less of `src/` than the limits in
   `package.json`'s `test:cov`.
 
+### Everything at once
+
+`npm run check:all` runs `npm run check`, the integration tests on both VS Code
+versions and the web tests at the same time, in well under a minute once
+everything is downloaded, and prints the output of what fails. It needs what
+the two sections below describe, and `xvfb` on Linux without a display.
+
 ### Integration tests
 
 `npm run test:integration` runs `test/integration/` inside real VS Code, once on
@@ -171,6 +178,18 @@ browser comes from Playwright: install it once with
 
 To try the browser bundle by hand, pick **Run Web Extension** in the Run and
 Debug view.
+
+### Benchmark
+
+`npm run benchmark` compares the speed of `src/` with `origin/main`'s, both
+timed on your machine (`npm run benchmark -- <commit>` for another commit), and
+prints a table; it takes about a minute. The **Benchmark** workflow does the
+same on a pull request that changes `src/`. A case at least 1.3 times slower
+gets a warning, not a failure: a new check costs time, but it should be a cost
+you know about.
+
+The unit tests' time limits are for something else: they catch a check that
+takes time growing with the square of its input.
 
 ## Commit messages
 
