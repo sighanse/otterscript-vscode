@@ -202,20 +202,27 @@ module.exports = defineConfig([
     }
   },
   {
-    files: ["src/language-data.js"],
+    // Log through `log` (src/helpers.js), which writes to the OtterScript
+    // output channel: users never see the console of the extension host.
+    files: ["src/**/*.js"],
     rules: {
-      "no-useless-escape": "off",
+      "no-console": "error",
     }
   },
   {
     // scanner.js is the pure, dependency-free text layer, and json-check.js
     // and json-view.js are built on it -- keep them vscode-free (see their
-    // @fileoverview). Enforce, don't just document.
+    // @fileoverview). They may load only each other, as another module of
+    // src/ (helpers.js, say) can load vscode itself. `\x2F` is a slash, which
+    // would end the selector's regular expression.
     files: ["src/scanner.js", "src/json-check.js", "src/json-view.js"],
     rules: {
       "no-restricted-syntax": ["error", {
-        selector: "CallExpression[callee.name='require'][arguments.0.value='vscode']",
-        message: "This module must stay vscode-free; put vscode-dependent code in document-index.js, helpers.js or providers/.",
+        selector: String.raw`CallExpression[callee.name='require'][arguments.0.value!=/^\.\x2F(scanner|json-check|json-view)(\.js)?$/]`,
+        message: "This module must stay vscode-free and load only scanner.js, json-check.js or json-view.js; put vscode-dependent code in document-index.js, helpers.js or providers/.",
+      }, {
+        selector: "ImportExpression",
+        message: "This module must stay vscode-free: load its few dependencies with require(), which lint checks.",
       }],
     }
   }
