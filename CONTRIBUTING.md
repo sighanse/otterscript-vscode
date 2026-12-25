@@ -179,6 +179,18 @@ browser comes from Playwright: install it once with
 To try the browser bundle by hand, pick **Run Web Extension** in the Run and
 Debug view.
 
+### Benchmark
+
+`npm run benchmark` compares the speed of `src/` with `origin/main`'s, both
+timed on your machine (`npm run benchmark -- <commit>` for another commit), and
+prints a table; it takes about a minute. The **Benchmark** workflow does the
+same on a pull request that changes `src/`. A case at least 1.3 times slower
+gets a warning, not a failure: a new check costs time, but it should be a cost
+you know about.
+
+The unit tests' time limits are for something else: they catch a check that
+takes time growing with the square of its input.
+
 ## Commit messages
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
