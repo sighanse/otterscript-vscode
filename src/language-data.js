@@ -1723,7 +1723,7 @@ START of a literal expression, so referencing it mid-string needs the
 explicit nested-evaluate wrapper:
 \`\`\`otterscript
 <% foreach %p in @AffectedPackages { %>
-  \* $(%p.Name) $(%p.AffectedVersions)
+  * $(%p.Name) $(%p.AffectedVersions)
 <% } %>
 
 foreach %pkg in @AffectedPackages {
@@ -3843,7 +3843,7 @@ const vectorFunctionDocs = {
 **Example:**
 \`\`\`otterscript
 <% foreach %p in @AffectedPackages { %>
-\* $(%p.Name) $(%p.AffectedVersions)
+* $(%p.Name) $(%p.AffectedVersions)
 <% } %>
 \`\`\`
 `

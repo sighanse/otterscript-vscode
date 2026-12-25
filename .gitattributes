@@ -9,6 +9,12 @@
 
 # Generated: collapsed in pull-request diffs, left out of language stats.
 package-lock.json linguist-generated=true
+# The reference and card data the update:* scripts write, and the downloaded
+# sources they write it from.
+src/inedo-reference-data.js linguist-generated=true
+src/adaptivecard-data.js linguist-generated=true
+scripts/inedo-reference.json linguist-generated=true
+scripts/adaptive-card-schema.json linguist-generated=true
 
 # Binaries
 *.png binary

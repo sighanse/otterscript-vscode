@@ -40,6 +40,9 @@ repos:
         exclude: ^images/.*\.gif$
         stages: [pre-commit]
       - id: check-merge-conflict
+      # A script with a `#!` line can be run directly, as on Linux and macOS.
+      - id: check-shebang-scripts-are-executable
+        stages: [pre-commit]
       - id: check-case-conflict
       - id: mixed-line-ending
         args: ['--fix=lf']
@@ -63,7 +66,7 @@ repos:
         files: \.md$
 
   # ---------------------------------------------------------------------------
-  # GITHUB ACTIONS - ACTIONLINT (same linter the Lint workflow runs in CI)
+  # GITHUB ACTIONS - ACTIONLINT (same linter the Actionlint workflow runs in CI)
   # ---------------------------------------------------------------------------
   # The managed `actionlint` hook builds the pinned version itself, so nothing
   # needs installing first: pre-commit uses Go from PATH if present and
@@ -74,7 +77,7 @@ repos:
       - id: actionlint
 
   # ---------------------------------------------------------------------------
-  # GITHUB ACTIONS - ZIZMOR (the security audit the Lint workflow runs in CI)
+  # GITHUB ACTIONS - ZIZMOR (the security audit the Actionlint workflow runs in CI)
   # ---------------------------------------------------------------------------
   # Injection, over-broad permissions, unpinned actions, credentials left in
   # the checkout, ... in the workflows, dependabot.yml and this file. Keep
