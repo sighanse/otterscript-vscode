@@ -13,6 +13,7 @@ const { log, mapWithConcurrency, readWorkspaceText } = require("../helpers");
 const {
   findModuleDeclarationRange,
   findModuleReferences,
+  getLineStartScanState,
   getModuleCallReferencesByName,
   getModuleDeclarations,
   getModuleNameAt,
@@ -20,7 +21,7 @@ const {
   getVariableOccurrences,
   moduleKey,
 } = require("../document-index");
-const { createCodeScanState, findTemplateTagDelimiters, maskNonCodeSpans, NAME_PATTERN } = require("../scanner");
+const { findTemplateTagDelimiters, maskNonCodeSpans, maskTemplateStrings, NAME_PATTERN } = require("../scanner");
 
 /** How many workspace files a cross-file search reads at once. */
 const CROSS_FILE_READ_CONCURRENCY = 20;
@@ -496,7 +497,10 @@ function computeFoldingRanges(document) {
   let parenDepth = 0;    // carried across lines — map bodies can span multiple lines
   let blockCommentStart = -1;
   let swimStart = -1;
-  const state = createCodeScanState();
+  // In a template, the tags' code has the comments and swim strings; the
+  // literal text around it is seen as written, for the braces of its JSON.
+  const { code, tags } = getLineStartScanState(document, 0);
+  const state = tags ? tags.code : code;
 
   for (let lineIndex = 0; lineIndex < document.lineCount; lineIndex++) {
     const rawLine = document.lineAt(lineIndex).text;
@@ -515,7 +519,7 @@ function computeFoldingRanges(document) {
       }
     }
 
-    const maskedLine = maskNonCodeSpans(rawLine, state);
+    const maskedLine = tags ? maskTemplateStrings(rawLine, tags) : maskNonCodeSpans(rawLine, state);
 
     // -- Block comments
     if (!wasInBlockComment && state.inBlockComment) {

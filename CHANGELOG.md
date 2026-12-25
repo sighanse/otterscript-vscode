@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- In a text template, an apostrophe in the text (`It's`, `$PackageName's`) no longer hides the `<% %>` tags after it from diagnostics, hover, completion and folding, and no longer colors the rest as a string. The checks of the tags themselves also see one after a URL, a `#` heading or a short HTML element (`<% } %><b>`)
+- In a text template, a sentence with the words `module` or `call` is no longer taken for a module or a module call
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

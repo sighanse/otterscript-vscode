@@ -81,6 +81,14 @@ describe("getModuleDeclarations", () => {
   });
 });
 
+describe("modules of a text template", () => {
+  it("are found in its tags, not in the text it writes", () => {
+    const doc = makeDoc(["It's a list:", "module Prose is text, and so is call Prose", "<%", "module Real", "{", "}", "call Real;", "%>", "Don't <% call Other; %>"].join("\n"));
+    assert.deepEqual(getModuleDeclarations(doc).map((d) => [d.name, d.range.start.line]), [["Real", 3]]);
+    assert.deepEqual([...getModuleCallReferencesByName(doc).keys()], ["real", "other"]);
+  });
+});
+
 // ============================================================
 // findModuleDeclarationRange
 // ============================================================

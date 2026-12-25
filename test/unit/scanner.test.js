@@ -632,13 +632,18 @@ describe("maskOutsideTemplateTags", () => {
     }
   });
 
-  // Known limitation, to fix: literal text tracks quotes so that a `<%` in a
-  // quoted string isn't a tag, but an apostrophe in prose isn't a quote, and
-  // here it hides every tag after it on the line (with their diagnostics,
-  // hover and completion).
-  it("sees a tag after an apostrophe in prose", { todo: "an apostrophe opens a quoted span in literal text" }, () => {
+  it("sees a tag after an apostrophe in prose", () => {
     assert.equal(mask("It's <% $x %> today").trim(), "$x");
     assert.equal(mask("Don't forget: <% Log-Information hi; %>").trim(), "Log-Information hi;");
+    assert.equal(mask("the users' list: <% $x %>").trim(), "$x");
+    assert.equal(mask("$PackageName's <% $x %>").replace(/\s+/g, " ").trim(), "$PackageName $x");
+    assert.equal(mask("$(%p.Name)'s <% $x %>").replace(/\s+/g, " ").trim(), "$(%p.Name) $x");
+    assert.equal(mask("H\u00e5kon p\u00e5's <% $x %>").trim(), "$x", "any letter, not only ASCII");
+  });
+
+  it("still skips a tag in a single-quoted string", () => {
+    assert.equal(mask("title='<% no %>' <% $x %>").trim(), "$x");
+    assert.equal(mask("('<% no %>') <% $x %>").trim(), "$x");
   });
 });
 
@@ -701,6 +706,15 @@ describe("findEmbeddedExpressionEnd", () => {
 describe("documentUsesTemplateTags", () => {
   it("is true for a real <% ... %> pair", () => {
     assert.equal(documentUsesTemplateTags("a <% b %> c"), true);
+  });
+
+  it("is true after an apostrophe in prose", () => {
+    assert.equal(documentUsesTemplateTags("It's here:\n<% if $x { %>\nyes\n<% } %>"), true);
+  });
+
+  it("is true for a tag right before a short HTML element", () => {
+    // `><b>` after the `%` looks like a swim string's opening fish.
+    assert.equal(documentUsesTemplateTags("<% if $x { %><b>yes</b>"), true);
   });
 
   it("is true when the tags span lines", () => {

@@ -43,6 +43,7 @@ const {
   maskCommentSpans,
   maskNonCodeSpans,
   maskOutsideTemplateTags,
+  maskTemplateStrings,
   MODULE_DECLARATION_REGEX,
   namespaceBefore,
   splitSignatureParameters,
@@ -931,11 +932,11 @@ function checkTagBody(segments, issues) {
  * tag balance (`template-unexpected-close`; `template-unclosed` is reported by
  * the caller at the end), the tag-body checks of {@link checkTagBody} once a
  * tag closes, and `template-in-expression` (a tag inside an unclosed
- * expression). Consumes the string/comment-masked line (delimiters still
- * visible); pushes onto `issues` and advances the cross-line `tagBalance` /
+ * expression). Consumes the line with its strings and the tags' comments
+ * masked (delimiters still visible); pushes onto `issues` and advances the cross-line `tagBalance` /
  * `exprState` / `tagBody`.
  *
- * @param {string} tagView - `maskNonCodeSpans` output for the raw line
+ * @param {string} tagView - `maskTemplateStrings` output for the line
  * @param {number} lineIndex
  * @param {vscode.Diagnostic[]} issues
  * @param {{ count: number, lastLine: number, lastCol: number }} tagBalance
@@ -1118,7 +1119,7 @@ function findDocumentDiagnostics(document, ctx) {
   //    checks on a view where the delimiters are still visible.
   const templateAware = documentUsesTemplateTags(text);
   const tplState = createTemplateScanState();
-  const tagScanState = createCodeScanState();
+  const tagScanState = createTemplateScanState();
   const tagBalance = { count: 0, lastLine: -1, lastCol: -1 };
   const tplExprState = { depth: 0 };
   /** @type {{ segments: { lineIndex: number, startCol: number, text: string }[] }} */
@@ -1134,7 +1135,7 @@ function findDocumentDiagnostics(document, ctx) {
     const raw = lines[lineIndex];
 
     if (templateAware) {
-      checkTemplateTags(maskNonCodeSpans(raw, tagScanState), lineIndex, issues, tagBalance, tplExprState, tagBody);
+      checkTemplateTags(maskTemplateStrings(raw, tagScanState), lineIndex, issues, tagBalance, tplExprState, tagBody);
     }
 
     const line = templateAware

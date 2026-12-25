@@ -175,10 +175,10 @@ function buildModuleInfo(document) {
   // Call references: a second length-preserving masked pass, line by line.
   /** @type {Map<string, vscode.Location[]>} */
   const refsByName = new Map();
-  const scanState = createCodeScanState();
+  const { code, tags } = getLineStartScanState(document, 0);
 
   for (let line = 0; line < document.lineCount; line++) {
-    const maskedLineText = maskNonCodeSpans(document.lineAt(line).text, scanState);
+    const maskedLineText = maskNonCodeSpans(codeView(document.lineAt(line).text, tags), code);
 
     // matchAll works on a copy of the regex, so its lastIndex needs no reset.
     for (const callMatch of maskedLineText.matchAll(MODULE_CALL_TARGET_GLOBAL_REGEX)) {

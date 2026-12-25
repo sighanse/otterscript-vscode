@@ -28,7 +28,7 @@ const stub = require("../vscode-stub");
 const { makeDocument } = require("./fake-document");
 const { assertLinearTime } = require("./timing");
 const { captureRegistrations } = require("./fake-workspace");
-const { createCodeScanState, createTemplateScanState, maskComments, maskNonCodeSpans, maskOutsideTemplateTags, maskTemplateTagContents } = require("../../src/scanner.js");
+const { createCodeScanState, createTemplateScanState, maskComments, maskNonCodeSpans, maskOutsideTemplateTags, maskTemplateStrings, maskTemplateTagContents } = require("../../src/scanner.js");
 const { updateDiagnostics } = require("../../src/diagnostics.js");
 const { registerCodeActions } = require("../../src/providers/code-actions.js");
 const { activate } = require("../../src/extension.js");
@@ -243,11 +243,13 @@ describe("the scanner, on any text", () => {
       const comments = createCodeScanState();
       const outside = createTemplateScanState();
       const inside = createTemplateScanState();
+      const strings = createTemplateScanState();
       for (const line of text.split("\n")) {
         assert.equal(maskNonCodeSpans(line, code).length, line.length, "maskNonCodeSpans");
         assert.equal(maskComments(line, comments).length, line.length, "maskComments");
         assert.equal(maskOutsideTemplateTags(line, outside).length, line.length, "maskOutsideTemplateTags");
         assert.equal(maskTemplateTagContents(line, inside).length, line.length, "maskTemplateTagContents");
+        assert.equal(maskTemplateStrings(line, strings).length, line.length, "maskTemplateStrings");
       }
     }), RUN);
   });

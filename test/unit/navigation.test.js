@@ -84,6 +84,11 @@ describe("computeFoldingRanges", () => {
     assert.equal(ranges[0].end, 3);
   });
 
+  it("folds the blocks of a template after an apostrophe in its text", () => {
+    const ranges = run("It's here:\n<% if $x { %>\nyes\n<% } %>");
+    assert.deepEqual(ranges.map((r) => [r.start, r.end]), [[1, 3]]);
+  });
+
   it("folds a multi-line <% %> template tag", () => {
     const ranges = run(["<%", "  Log-Information $x;", "%>"].join("\n"));
     assert.equal(ranges.length, 1);

@@ -660,6 +660,27 @@ describe("updateDiagnostics — unknown namespace", () => {
 // text-template (<% ... %>) structural checks  (phase 1)
 // ============================================================
 
+describe("template tags after text that looks like a string or comment", () => {
+  it("checks the tags after an apostrophe, on its line and on later ones", () => {
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's here <% end %>\n").map((d) => d.code).sort(), ["template-end-keyword", "unbalanced-symbol"]);
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's here\n<% end %>\n").map((d) => d.code).sort(), ["template-end-keyword", "unbalanced-symbol"]);
+  });
+
+  it("reports nothing in a valid template with apostrophes", () => {
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's $PackageName's <% if $b == 'x' { %>first<% } %>\nDon't\n<% } %>\n"), []);
+  });
+
+  it("checks the tags after a URL, a heading and an HTML element", () => {
+    for (const text of ["https://example.com ", "## Title ", "<b>x</b> ", "<% $x %><b>y</b> "]) {
+      assert.equal(only(`<% if $a == 1 { %>\n${text}<% end %>\n`, "template-end-keyword").length, 1, text);
+    }
+  });
+
+  it("still leaves out a tag in quoted literal text, and '%>' in a tag's string or comment", () => {
+    assert.deepEqual(diagnose('<% $x = "a %> b"; /* %> */ %>\n"use <% end %> here"\n$x'), []);
+  });
+});
+
 describe("updateDiagnostics - template <% %> structural checks", () => {
   /** @param {string} src */
   const msgs = (src) => diagnose(src).map((d) => d.message);
