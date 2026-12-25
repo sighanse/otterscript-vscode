@@ -405,7 +405,7 @@ jobs:
   # The unit and integration tests again on Windows, which has what Linux
   # doesn't: drive letters and backslashes in file paths. The integration
   # tests only on current stable; the oldest version runs in the job above.
-  integration-windows:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
