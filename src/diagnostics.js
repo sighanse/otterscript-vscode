@@ -51,7 +51,7 @@ const {
 } = require("./scanner");
 const { findAdaptiveCardDiagnostics } = require("./adaptivecard");
 const { findTemplateJsonProblem } = require("./json-check");
-const { callsOtherModules, findCalledModules, getVariableIndex, listModuleNames } = require("./document-index");
+const { callsOtherModules, createModuleLookup, getVariableIndex, listModuleNames } = require("./document-index");
 
 /**
  * The kind of function each call sigil calls, for messages and the
@@ -683,8 +683,11 @@ function missingArgumentMessage(callee, missing) {
   return `${callee} is missing its required argument${missing.length === 1 ? "" : "s"} ${missing.map((m) => `'${m}'`).join(", ")}.`;
 }
 
-/** A `call`, with the raft (group 1) and the module (group 2). */
-const MODULE_CALL_REGEX = /(?<![$@%\w-])call\s+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/g;
+/**
+ * A `call`, with the raft (group 1) and the module (group 2), on one line, as
+ * the module references are found (see `getModuleInfo` in document-index.js).
+ */
+const MODULE_CALL_REGEX = /(?<![$@%\w-])call[ \t]+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/g;
 
 /**
  * The `call`s in `maskedText` of a module without a named raft
@@ -721,6 +724,33 @@ function findModuleCalls(maskedText) {
 function closestModule(name, candidates) {
   const withoutDigits = (/** @type {string} */ s) => s.toLowerCase().replace(/\d+/g, "");
   return closestMatch(name, candidates.filter((candidate) => withoutDigits(candidate) !== withoutDigits(name)));
+}
+
+/** How many different unknown modules one check compares with all known ones. */
+const MAX_UNKNOWN_MODULES_COMPARED = 100;
+
+/**
+ * {@link closestModule} for many calls: each name is looked up once, and only
+ * the first {@link MAX_UNKNOWN_MODULES_COMPARED} at all. A script that calls
+ * more modules that aren't in the workspace has them on the server, and
+ * comparing every one with every known module would hold up the editor.
+ *
+ * @param {() => string[]} listNames - Called when the first name is looked up
+ * @returns {(name: string) => string | undefined}
+ */
+function createModuleSuggester(listNames) {
+  /** @type {Map<string, string | undefined>} */
+  const suggestions = new Map();
+  /** @type {string[] | undefined} */
+  let names;
+  return (name) => {
+    const key = name.toLowerCase();
+    if (!suggestions.has(key) && suggestions.size < MAX_UNKNOWN_MODULES_COMPARED) {
+      names ??= listNames();
+      suggestions.set(key, closestModule(name, names));
+    }
+    return suggestions.get(key);
+  };
 }
 
 /**
@@ -762,15 +792,14 @@ function findModuleCallDiagnostics(document, maskedText, text, listKnownModules)
   // Asked for only when needed: the first time, this has the workspace read.
   const known = callsOtherModules(document) ? listKnownModules() : [];
   const calls = findTopLevelCommas(maskedText, moduleCalls.filter((c) => c.open !== -1).map((c) => c.open), OPERATION_ARGUMENT_NESTING);
-  /** @type {string[] | undefined} */
-  let names;
+  const lookup = createModuleLookup(document, known ?? []);
+  const suggest = createModuleSuggester(() => listModuleNames(document, known ?? []));
 
   for (const { name, start, open, bare } of moduleCalls) {
-    const modules = findCalledModules(document, name, known ?? []);
+    const modules = lookup(name);
     if (modules.length === 0) {
       if (!known) continue;
-      names ??= listModuleNames(document, known);
-      const suggestion = closestModule(name, names);
+      const suggestion = suggest(name);
       if (suggestion) {
         issues.push(offsetDiagnostic(document, start, start + name.length,
           `No file in the workspace declares a module '${name}'. Did you mean '${suggestion}'?`,

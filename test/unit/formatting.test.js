@@ -139,6 +139,10 @@ describe("format leaves alone", () => {
     assert.equal(format("<% if $x { %>\n  text\n<% } %>"), "<% if $x { %>\n  text\n<% } %>");
   });
 
+  it("a template whose tags all follow an unquoted `#` or `//`, or an open quote", () => {
+    for (const text of ["# See <% $x %>\n\n    code\n  - item", "http://a/<% $x %>\n  b", "'quoted <% $x %>\n  b"]) assert.equal(format(text), text);
+  });
+
   it("a script whose brackets don't match", () => {
     for (const text of ["{\nFoo;", "Foo;\n  }", "{\nFoo(;\n}"]) assert.equal(format(text), text);
   });

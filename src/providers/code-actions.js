@@ -33,11 +33,12 @@ const {
   findTopLevelCommas,
   maskComments,
   maskNonCodeSpans,
+  mayUseTemplateTags,
   namespaceBefore,
 } = require("../scanner");
 const {
   codeView,
-  findCalledModules,
+  createModuleLookup,
   getExecutionDirectives,
   getLineStartScanState,
   getMaskedTextBefore,
@@ -284,7 +285,7 @@ function createUnknownOperationFix(document, diagnostic, product) {
  * @returns {{ name: string, required: boolean }[] | null}
  */
 function calledModuleArguments(document, name, modules) {
-  const found = findCalledModules(document, name, modules);
+  const found = createModuleLookup(document, modules)(name);
   return found.length === 1 && found[0].params ? moduleArguments(found[0].params) : null;
 }
 
@@ -457,8 +458,8 @@ function createMissingArgumentFix(document, diagnostic, modules = []) {
 /**
  * The parameter list of a module that accepts `call`'s arguments: each named
  * one under its name (`Name => $x` as an `out` parameter), and each
- * positional one under the name of the variable passed, or else
- * `Argument1`, `Argument2`... The sigil is the one the value is written with.
+ * positional one under the name of the variable passed, or else, or when that
+ * name is taken, `Argument1`, `Argument2`... The sigil is the one the value is written with.
  *
  * @param {string} maskedText - Strings and comments blanked
  * @param {string} text - The same text, unmasked
@@ -468,24 +469,35 @@ function createMissingArgumentFix(document, diagnostic, modules = []) {
 function parametersForCall(maskedText, text, open) {
   const list = findTopLevelCommas(maskedText, [open], OPERATION_ARGUMENT_NESTING)?.get(open);
   if (!list) return null;
-  /** @type {Map<string, string>} By name in lower case, as names are compared */
-  const params = new Map();
+  /** @type {{ name: string | undefined, value: string, isOutput: boolean }[]} */
+  const given = [];
   let start = open + 1;
-  let position = 0;
   for (const end of [...list.commas, list.close]) {
     const segment = maskedText.slice(start, end);
     const isBlank = !segment.trim() && !hasArgumentText(text, start, end);
     start = end + 1;
     if (isBlank) continue;
-    position++;
     const label = ARGUMENT_NAME_REGEX.exec(segment);
-    const value = segment.slice(label?.[0].length ?? 0).trim();
-    const name = label?.[2] ?? /^[$@%]([A-Za-z][\w-]*)$/.exec(value)?.[1] ?? `Argument${position}`;
-    if (params.has(name.toLowerCase())) continue;
-    const sigil = /^[@%]/.exec(value)?.[0] ?? "$";
-    params.set(name.toLowerCase(), `${label?.[0].endsWith("=>") ? "out " : ""}${sigil}${name}`);
+    given.push({ name: label?.[2], value: segment.slice(label?.[0].length ?? 0).trim(), isOutput: Boolean(label?.[0].endsWith("=>")) });
   }
-  return [...params.values()];
+
+  // Names are compared in lower case. The named arguments' come first: a
+  // positional one can go by any other.
+  const named = new Set(given.flatMap((a) => (a.name ? [a.name.toLowerCase()] : [])));
+  const used = new Set();
+  /** @type {string[]} */
+  const params = [];
+  for (const [index, { name: givenName, value, isOutput }] of given.entries()) {
+    const isTaken = (/** @type {string} */ s) => used.has(s.toLowerCase()) || (!givenName && named.has(s.toLowerCase()));
+    let name = givenName ?? /^[$@%]([A-Za-z][\w-]*)$/.exec(value)?.[1] ?? `Argument${index + 1}`;
+    if (isTaken(name)) {
+      if (givenName) continue; // the same argument twice
+      for (let n = index + 1; isTaken(name); n++) name = `Argument${n}`;
+    }
+    used.add(name.toLowerCase());
+    params.push(`${isOutput ? "out " : ""}${/^[@%]/.exec(value)?.[0] ?? "$"}${name}`);
+  }
+  return params;
 }
 
 /**
@@ -537,9 +549,9 @@ function moduleInsertionLine(lines, maskedLines, callLine) {
  */
 function createDeclareModuleAction(document, position, listKnownModules) {
   const target = getModuleNameAt(document, position);
-  if (!target || target.isDeclaration || getLineStartScanState(document, 0).tags) return null;
+  if (!target || target.isDeclaration || mayUseTemplateTags(document.getText())) return null;
   const known = listKnownModules();
-  if (!known || findCalledModules(document, target.name, known).length > 0) return null;
+  if (!known || createModuleLookup(document, known)(target.name).length > 0) return null;
 
   const text = document.getText();
   const state = createCodeScanState();

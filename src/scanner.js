@@ -799,6 +799,19 @@ function isTemplateTagClose(line, i, code) {
  */
 
 /**
+ * Whether the quote at `line[index]` has a closing one on the line.
+ *
+ * @param {string} line
+ * @param {number} index
+ * @returns {boolean}
+ */
+function closesOnLine(line, index) {
+  let close = line.indexOf(line[index], index + 1);
+  while (close !== -1 && !isUnescapedQuoteAt(line, close)) close = line.indexOf(line[index], close + 1);
+  return close !== -1;
+}
+
+/**
  * Splits one line of a text template into pieces, in order and without gaps.
  * The one place that decides where a tag starts and ends, so the masks below
  * can't disagree on it.
@@ -824,6 +837,10 @@ function scanTemplateLine(line, state, expressions, visit) {
   const code = state.code;
   /** @type {string | null} open quote char in the literal text (line-local) */
   let litQuote = null;
+  // Quotes that nothing closes from here to the line's end (`5" long`): text
+  // like any other, so a `<%` after one isn't missed while its `%>` on a later
+  // line is seen. Kept, as the search needn't be repeated for each.
+  let lone = "";
 
   let i = 0;
   while (i < line.length) {
@@ -850,7 +867,8 @@ function scanTemplateLine(line, state, expressions, visit) {
       i++;
       continue;
     }
-    if (ch === '"' || (ch === "'" && !isApostropheAt(line, i))) {
+    if ((ch === '"' || (ch === "'" && !isApostropheAt(line, i))) && !lone.includes(ch) && !closesOnLine(line, i)) lone += ch;
+    if ((ch === '"' || (ch === "'" && !isApostropheAt(line, i))) && !lone.includes(ch)) {
       litQuote = ch;
       visit("literalString", i, i + 1);
       i++;
@@ -978,6 +996,19 @@ function findTemplateTagDelimiters(maskedLine) {
     }
   }
   return out;
+}
+
+/**
+ * Whether the document could be a text template: it has a `<%` and a `%>`
+ * anywhere. For edits that would damage a template {@link
+ * documentUsesTemplateTags} doesn't recognize, such as one whose tags all
+ * follow an unquoted `#`; a script with both in a string merely misses out.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function mayUseTemplateTags(text) {
+  return text.includes("<%") && text.includes("%>");
 }
 
 /**
@@ -1599,7 +1630,7 @@ function findOperationArgumentContext(maskedPrefix, maskedSuffix = "") {
   // The operation or module: a dashed or plain name right before `(`, not a
   // function (`$F(`) or a map or vector literal.
   const before = text.slice(0, open);
-  const callee = /(?<![$@%\w:-])(?:([A-Za-z][A-Za-z0-9]*)::)?([A-Za-z][A-Za-z0-9-]*)\s*$/.exec(before);
+  const callee = /(?<![$@%\w:-])(?:([A-Za-z][A-Za-z0-9]*)::)?([A-Za-z][\w-]*)\s*$/.exec(before);
   if (!callee) return null;
   const module = /\bcall\s+(?:[A-Za-z]\w*::)?[A-Za-z][\w-]*\s*$/i.test(before);
 
@@ -1739,6 +1770,7 @@ module.exports = {
   maskTemplateTagContents,
   maskTemplateTags,
   documentUsesTemplateTags,
+  mayUseTemplateTags,
   findTemplateTagDelimiters,
   findBalancedParenEnd,
   findEmbeddedExpressionEnd,

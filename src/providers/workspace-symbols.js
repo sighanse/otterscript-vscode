@@ -140,7 +140,9 @@ function registerWorkspaceSymbols(settings) {
 
   /**
    * Reads one file from disk and refreshes (or removes) its module-index
-   * entry. A file too large to read (see readWorkspaceText) has none.
+   * entry. A file too large to read (see readWorkspaceText) has none. An open
+   * one's live text wins: the watcher reports a save a moment later, when it
+   * may already have been edited again.
    *
    * @param {vscode.Uri} uri
    * @returns {Promise<void>}
@@ -148,7 +150,9 @@ function registerWorkspaceSymbols(settings) {
   async function indexModuleFile(uri) {
     if (!isIndexed(uri)) return;
     try {
-      const text = await readWorkspaceText(uri);
+      const saved = await readWorkspaceText(uri);
+      const open = vscode.workspace.textDocuments.find((doc) => doc.languageId === "otterscript" && doc.uri.toString() === uri.toString());
+      const text = open ? open.getText() : saved;
       if (text === undefined) replaceEntry(uri, []);
       else setModuleIndexEntry(uri, text);
     } catch (err) {

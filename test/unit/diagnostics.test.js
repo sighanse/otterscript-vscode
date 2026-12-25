@@ -504,6 +504,15 @@ describe("updateDiagnostics — masking & cross-line state", () => {
 // unknown "Namespace::" qualifier
 // ============================================================
 
+describe("template tags after a lone quote in the text", () => {
+  it("are seen whole, not only their closing half", () => {
+    for (const source of [
+      "<% $a %>\n<a title=\"one\ntwo\"> <% if $x == 1 {\n%>\nyes\n<% } %>",
+      "<% $a %>\nPipe 5\" long <% if $x == 1 {\n%>\nyes\n<% } %>",
+    ]) assert.deepEqual(only(source, "template-unexpected-close"), [], source);
+  });
+});
+
 describe("module calls", () => {
   const DEPLOY = "module Deploy<$Server, $Port = 80, out $Result>\n{\n}\n";
   let version = 1;
@@ -601,6 +610,20 @@ describe("module calls", () => {
 
   it("checks the calls in a template's tags, not the text it writes", () => {
     assert.equal(callIssues("<%\nmodule Deploy\n{\n}\ncall Deplyo;\n%>\n{ call Deplyo; }").length, 1);
+  });
+
+  it("leaves out a call with the name on the next line, which nothing else finds either", () => {
+    const deploy = elsewhere("Deploi");
+    assert.deepEqual(callIssues(`${DEPLOY}call\n  Deploi(Path: 1);`, [deploy]), []);
+  });
+
+  it("stays fast with many unknown modules called and many known", () => {
+    const known = Array.from({ length: 2000 }, (_, i) => elsewhere(`Module-${i.toString(36)}-abcdefgh`));
+    const source = Array.from({ length: 2000 }, (_, i) => `call Mdule-${i.toString(36)}-zbcdefgh;`).join("\n");
+    const started = performance.now();
+    callIssues(source, known);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 2000, `took ${Math.round(elapsed)} ms`);
   });
 
   it("takes time in proportion to the number of calls", () => {

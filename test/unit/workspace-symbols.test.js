@@ -260,6 +260,21 @@ describe("module index", () => {
     assert.equal(after(() => index.removeModuleIndexEntry(a)), 0, "already gone");
   });
 
+  it("keeps an open file's live modules when the watcher reports its save", async (t) => {
+    disk.restore();
+    disk = useWorkspace({
+      files: { "file:///a.otter": "module A<$Name> {\n}" },
+      open: [makeDocument("module A<$Title> {\n}", { uri: "file:///a.otter" })],
+    });
+    const { index, watcher } = register();
+    await index.listModules();
+    fakeTimers(t);
+    watcher.fire("change", uri("file:///a.otter"));
+    /** @type {any} */ (t.mock.timers).tick(1000);
+    await settle();
+    assert.deepEqual(index.listKnownModules()?.[0].params?.map((p) => p.name), ["Title"]);
+  });
+
   it("listFiles lists the files on disk and the open OtterScript documents, once each", async () => {
     disk.restore();
     disk = useWorkspace({

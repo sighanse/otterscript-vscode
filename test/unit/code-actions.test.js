@@ -591,9 +591,18 @@ describe("createDeclareModuleAction", () => {
   it("makes the arguments parameters", () => {
     assert.equal(header('call |A(Server: "a, b", Tags: @(1, 2), Map: %(a: 1), Result => $r, All => @list);'),
       "module A<$Server, @Tags, %Map, out $Result, out @All>");
-    assert.equal(header('call |A($path, "x", @list, $f(1), $PATH, Path: 1);'), "module A<$path, $Argument2, @list, $Argument4>");
+    assert.equal(header('call |A($path, "x", @list, $f(1), $PATH, Path: 1);'), "module A<$Argument1, $Argument2, @list, $Argument4, $Argument5, $Path>");
     assert.equal(header("call |A(X: 1, /* none */);"), "module A<$X>");
     assert.equal(header("call |A();"), "module A");
+  });
+
+  it("makes a parameter of each positional argument, also of a variable passed twice", () => {
+    assert.equal(header('call |A($a, $a, "x");'), "module A<$a, $Argument2, $Argument3>");
+    assert.equal(header("call |A(1, Argument1: 2, 3);"), "module A<$Argument2, $Argument1, $Argument3>");
+  });
+
+  it("isn't offered in a template that isn't recognized as one", () => {
+    assert.equal(created("# <% $x %>\ncall B|;"), null);
   });
 
   it("makes a module the call has no problem with", () => {
@@ -670,6 +679,11 @@ describe("quick fixes for module calls", () => {
     assert.equal(fixed(createUnknownModuleFix, "unknown-module", `${DEPLOY}call Deplyo(Server: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
     assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Sever: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
     assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Server: a, Port: 1, Colour: 2);`), null);
+  });
+
+  it("corrects an argument of a module with an underscore in its name", () => {
+    const module = DEPLOY.replace("Deploy", "Dep_oy");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${module}call Dep_oy(Sever: a, Port: 1);`), "call Dep_oy(Server: a, Port: 1);");
   });
 
   it("adds the missing arguments, with parentheses when the call has none", () => {

@@ -251,19 +251,29 @@ function callsOtherModules(document) {
 }
 
 /**
- * The declarations a `call` of `name` in the document may mean: its own, or
+ * Looks up the declarations a `call` in the document may mean: its own, or
  * else those in the workspace's other files (as {@link resolveModule}, but
  * at once, from what's already indexed). More than one is ambiguous.
  *
  * @param {vscode.TextDocument} document
- * @param {string} name
  * @param {readonly WorkspaceModule[]} workspaceModules
- * @returns {{ name: string, params: import("./scanner").ModuleParameter[] | null }[]}
+ * @returns {(name: string) => { name: string, params: import("./scanner").ModuleParameter[] | null }[]}
  */
-function findCalledModules(document, name, workspaceModules) {
-  const isNamed = (/** @type {{ name: string }} */ m) => moduleKey(m.name) === moduleKey(name);
-  const own = getModuleDeclarations(document).filter(isNamed);
-  return own.length ? own : otherFilesModules(document, workspaceModules).filter(isNamed);
+function createModuleLookup(document, workspaceModules) {
+  const group = (/** @type {readonly { name: string, params: import("./scanner").ModuleParameter[] | null }[]} */ modules) => {
+    /** @type {Map<string, { name: string, params: import("./scanner").ModuleParameter[] | null }[]>} */
+    const byName = new Map();
+    for (const module of modules) {
+      const key = moduleKey(module.name);
+      const same = byName.get(key);
+      if (same) same.push(module);
+      else byName.set(key, [module]);
+    }
+    return byName;
+  };
+  const own = group(getModuleDeclarations(document));
+  const others = group(otherFilesModules(document, workspaceModules));
+  return (name) => own.get(moduleKey(name)) ?? others.get(moduleKey(name)) ?? [];
 }
 
 /**
@@ -735,8 +745,8 @@ module.exports = {
   callsOtherModules,
   clearDocumentCaches,
   codeView,
+  createModuleLookup,
   findCallArguments,
-  findCalledModules,
   findModuleDeclarationRange,
   findModuleReferences,
   getDocumentVariables,

@@ -9,7 +9,7 @@
 const vscode = require("vscode");
 const { log } = require("../helpers");
 const { getLineStartScanState } = require("../document-index");
-const { blankBracedVariables, maskComments, maskNonCodeSpans } = require("../scanner");
+const { blankBracedVariables, maskComments, maskNonCodeSpans, mayUseTemplateTags } = require("../scanner");
 
 /** The closing bracket of each opening one. */
 const CLOSERS = Object.freeze({ "{": "}", "(": ")", "[": "]" });
@@ -141,7 +141,7 @@ function computeIndentation(lines, state, tabSize) {
 /**
  * The edits that correct the indentation of a script's lines: only the
  * whitespace a line starts with changes, and a blank line loses its own. None
- * for a text template, whose spaces are part of what it writes, or for a
+ * for what may be a text template, whose spaces are part of what it writes, or for a
  * script whose brackets don't match.
  *
  * @param {vscode.TextDocument} document
@@ -150,8 +150,8 @@ function computeIndentation(lines, state, tabSize) {
  * @returns {vscode.TextEdit[]}
  */
 function computeFormattingEdits(document, options, range) {
-  const { code, tags } = getLineStartScanState(document, 0);
-  if (tags) return [];
+  if (mayUseTemplateTags(document.getText())) return [];
+  const { code } = getLineStartScanState(document, 0);
 
   /** @type {string[]} */
   const lines = [];
