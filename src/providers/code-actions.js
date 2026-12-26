@@ -6,7 +6,17 @@
  */
 
 const vscode = require("vscode");
-const { DIAGNOSTIC_CODES, findArgumentProblems, getDiagnosticCode, parseCallArguments } = require("../diagnostics");
+const {
+  closestModule,
+  DIAGNOSTIC_CODES,
+  findArgumentProblems,
+  findModuleCalls,
+  getDiagnosticCode,
+  hasArgumentText,
+  moduleArguments,
+  OPERATION_ARGUMENT_NESTING,
+  parseCallArguments,
+} = require("../diagnostics");
 const {
   executionDirectiveDocs,
   FUNCTION_TABLES,
@@ -15,8 +25,28 @@ const {
   operationDocs,
   operationForms,
 } = require("../language-data");
-const { findOperationArgumentContext, maskComments, maskNonCodeSpans, namespaceBefore } = require("../scanner");
-const { codeView, getExecutionDirectives, getLineStartScanState, getMaskedTextBefore, MASKED_CONTEXT_MAX_LINES } = require("../document-index");
+const { hasPrefix } = require("../namespaces");
+const {
+  ARGUMENT_NAME_REGEX,
+  blankBracedVariables,
+  createCodeScanState,
+  findOperationArgumentContext,
+  findTopLevelCommas,
+  maskComments,
+  maskNonCodeSpans,
+  mayUseTemplateTags,
+  namespaceBefore,
+} = require("../scanner");
+const {
+  codeView,
+  createModuleLookup,
+  getExecutionDirectives,
+  getLineStartScanState,
+  getMaskedTextBefore,
+  getModuleNameAt,
+  listModuleNames,
+  MASKED_CONTEXT_MAX_LINES,
+} = require("../document-index");
 const { findTemplateJsonProblem } = require("../json-check");
 const {
   createCardVersionFix,
@@ -237,26 +267,61 @@ function createUnknownFunctionFix(document, diagnostic, product) {
  */
 function createUnknownOperationFix(document, diagnostic, product) {
   const name = document.getText(diagnostic.range);
-  const namespace = namespaceBefore(document.lineAt(diagnostic.range.start.line).text, diagnostic.range.start.character)?.toLowerCase();
+  const namespace = namespaceBefore(document.lineAt(diagnostic.range.start.line).text, diagnostic.range.start.character);
   const candidates = Object.keys(operationDocs).filter((key) => operationForms(key).some((doc) =>
-    isAvailableIn(doc, product) && (!namespace || (doc.namespace ?? "Core").toLowerCase() === namespace)));
+    isAvailableIn(doc, product) && (!namespace || hasPrefix(doc, namespace))));
   const suggestion = closestMatch(name, candidates);
   return suggestion && suggestion !== name ? createRenameFix(document, diagnostic, suggestion) : null;
 }
 
+/** @typedef {import("../document-index").WorkspaceModule} WorkspaceModule */
+
 /**
- * Replaces a misspelt argument name with the documented argument it's
- * closest to (`Copy-Files(Fomr: ...)` -> `From:`).
+ * The parameters of the module a `call` means, or null when it's unknown or
+ * ambiguous (as the diagnostics see it).
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} name
+ * @param {readonly WorkspaceModule[]} modules - The workspace's
+ * @returns {{ name: string, required: boolean }[] | null}
+ */
+function calledModuleArguments(document, name, modules) {
+  const found = createModuleLookup(document, modules)(name);
+  return found.length === 1 && found[0].params ? moduleArguments(found[0].params) : null;
+}
+
+/**
+ * Replaces the name of a module no file declares with the closest one that
+ * is declared (`call Deplyo` -> `Deploy`).
+ *
+ * @param {vscode.TextDocument} document
+ * @param {vscode.Diagnostic} diagnostic - An unknown-module diagnostic; its
+ *   range covers the name
+ * @param {readonly WorkspaceModule[]} [modules] - The workspace's
+ * @returns {vscode.CodeAction | null} Code action, or null when nothing is close
+ */
+function createUnknownModuleFix(document, diagnostic, modules = []) {
+  const suggestion = closestModule(document.getText(diagnostic.range), listModuleNames(document, modules));
+  return suggestion ? createRenameFix(document, diagnostic, suggestion) : null;
+}
+
+/**
+ * Replaces a misspelt argument name with the operation's documented argument
+ * (`Copy-Files(Fomr: ...)` -> `From:`) or the module's parameter it's closest
+ * to.
  *
  * @param {vscode.TextDocument} document
  * @param {vscode.Diagnostic} diagnostic - An unknown-argument diagnostic; its
  *   range covers the argument name
+ * @param {readonly WorkspaceModule[]} [modules] - The workspace's
  * @returns {vscode.CodeAction | null} Code action, or null when nothing is close
  */
-function createUnknownArgumentFix(document, diagnostic) {
+function createUnknownArgumentFix(document, diagnostic, modules = []) {
   const context = findOperationArgumentContext(getMaskedTextBefore(document, diagnostic.range.start));
-  if (!context || context.module) return null;
-  const params = operationArguments(context.operation, context.namespace);
+  if (!context) return null;
+  const params = context.module
+    ? calledModuleArguments(document, context.operation, modules)
+    : operationArguments(context.operation, context.namespace);
   const name = document.getText(diagnostic.range);
   const suggestion = params && closestMatch(name, params.map((p) => p.name));
   return suggestion && suggestion !== name ? createRenameFix(document, diagnostic, suggestion) : null;
@@ -310,18 +375,19 @@ function createAwaitTokenFix(document, diagnostic) {
 }
 
 /**
- * Adds the required arguments an operation call leaves out, each as an
+ * Adds the required arguments a call leaves out, each as an
  * empty `Name: ` to fill in: after the last argument, on lines of their own
  * when the call puts its `)` on a line of its own. Not preferred, so Fix
  * All leaves it out: the values are the user's to write.
  *
  * @param {vscode.TextDocument} document
  * @param {vscode.Diagnostic} diagnostic - A missing-required-argument
- *   diagnostic; its range covers the operation name
+ *   diagnostic; its range covers the operation's or module's name
+ * @param {readonly WorkspaceModule[]} [modules] - The workspace's
  * @returns {vscode.CodeAction | null} Code action, or null when the call
  *   can't be read (no `)` yet) or no longer misses anything
  */
-function createMissingArgumentFix(document, diagnostic) {
+function createMissingArgumentFix(document, diagnostic, modules = []) {
   // The call's lines -- from the operation's line, as far as a statement
   // goes -- masked twice: for brackets and argument names (strings and
   // comments blanked), and for where the last argument ends (comments only).
@@ -347,25 +413,31 @@ function createMissingArgumentFix(document, diagnostic) {
 
   const nameStart = document.offsetAt(diagnostic.range.start) - base;
   const nameEnd = document.offsetAt(diagnostic.range.end) - base;
+  const name = text.slice(nameStart, nameEnd);
+  const isModule = /\bcall\s+$/i.test(masked.slice(0, nameStart));
+  const params = isModule ? calledModuleArguments(document, name, modules) : undefined;
   const open = /^\s*\(/.exec(masked.slice(nameEnd))?.[0].length;
-  if (!open) return null;
+  // `call Module;` has no parentheses to add them in, so it gets its own.
+  if (!open && !(isModule && /^\s*;/.test(masked.slice(nameEnd)))) return null;
   const namespace = namespaceBefore(masked, nameStart) ?? null;
-  const call = parseCallArguments(masked, text, nameEnd + open - 1);
-  const missing = call && findArgumentProblems(text.slice(nameStart, nameEnd), namespace, call)?.missing;
+  const call = open ? parseCallArguments(masked, text, nameEnd + open - 1) : { close: nameEnd, named: [], positional: false };
+  const missing = call && findArgumentProblems(name, namespace, call, params)?.missing;
   if (!call || !missing?.length) return null;
 
   // Insert after the last argument: when the `)` is on a later line, on new
   // lines indented like it (after any comment ending its line, with the `,`
   // before that comment); else -- or when a block comment opened on that line
   // goes on, which new lines would land in -- on the same line.
-  const inside = withStrings.slice(nameEnd + open, call.close).trimEnd();
-  const lastEnd = nameEnd + open + inside.length;
+  const inside = withStrings.slice(nameEnd + (open ?? 0), call.close).trimEnd();
+  const lastEnd = nameEnd + (open ?? 0) + inside.length;
   const lastLine = document.positionAt(base + lastEnd).line;
   const comma = inside.endsWith(",");
-  const added = missing.map((name) => `${name}: `);
+  const added = missing.map((argument) => `${argument}: `);
   /** @type {[number, string][]} */
   const inserts = [];
-  if (!inside.trim()) {
+  if (!open) {
+    inserts.push([lastEnd, `(${added.join(", ")})`]);
+  } else if (!inside.trim()) {
     inserts.push([lastEnd, added.join(", ")]);
   } else if (text.slice(lastEnd, call.close).includes("\n") && !endsInComment[lastLine - firstLine]) {
     const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
@@ -384,6 +456,132 @@ function createMissingArgumentFix(document, diagnostic) {
   return action;
 }
 
+/**
+ * The parameter list of a module that accepts `call`'s arguments: each named
+ * one under its name (`Name => $x` as an `out` parameter), and each
+ * positional one under the name of the variable passed, or else, or when that
+ * name is taken, `Argument1`, `Argument2`... The sigil is the one the value is written with.
+ *
+ * @param {string} maskedText - Strings and comments blanked
+ * @param {string} text - The same text, unmasked
+ * @param {number} open - The offset of the call's `(`
+ * @returns {string[] | null} Null when the call isn't closed
+ */
+function parametersForCall(maskedText, text, open) {
+  const list = findTopLevelCommas(maskedText, [open], OPERATION_ARGUMENT_NESTING)?.get(open);
+  if (!list) return null;
+  /** @type {{ name: string | undefined, value: string, isOutput: boolean }[]} */
+  const given = [];
+  let start = open + 1;
+  for (const end of [...list.commas, list.close]) {
+    const segment = maskedText.slice(start, end);
+    const isBlank = !segment.trim() && !hasArgumentText(text, start, end);
+    start = end + 1;
+    if (isBlank) continue;
+    const label = ARGUMENT_NAME_REGEX.exec(segment);
+    given.push({ name: label?.[2], value: segment.slice(label?.[0].length ?? 0).trim(), isOutput: Boolean(label?.[0].endsWith("=>")) });
+  }
+
+  // Names are compared in lower case. The named arguments' come first: a
+  // positional one can go by any other.
+  const named = new Set(given.flatMap((a) => (a.name ? [a.name.toLowerCase()] : [])));
+  const used = new Set();
+  /** @type {string[]} */
+  const params = [];
+  for (const [index, { name: givenName, value, isOutput }] of given.entries()) {
+    const isTaken = (/** @type {string} */ s) => used.has(s.toLowerCase()) || (!givenName && named.has(s.toLowerCase()));
+    let name = givenName ?? /^[$@%]([A-Za-z][\w-]*)$/.exec(value)?.[1] ?? `Argument${index + 1}`;
+    if (isTaken(name)) {
+      if (givenName) continue; // the same argument twice
+      for (let n = index + 1; isTaken(name); n++) name = `Argument${n}`;
+    }
+    used.add(name.toLowerCase());
+    params.push(`${isOutput ? "out " : ""}${/^[@%]/.exec(value)?.[0] ?? "$"}${name}`);
+  }
+  return params;
+}
+
+/**
+ * The line to declare a module above, for a call on `callLine`: the start of
+ * the top-level statement (or module) the call is in, so that the module
+ * isn't declared inside a block, with the comment right above it. The comment
+ * the script begins with stays first: it describes the script, or is an
+ * `##AH:` line, which only counts there.
+ *
+ * @param {string[]} lines - The script's lines
+ * @param {string[]} maskedLines - The same, with strings and comments blanked
+ * @param {number} callLine
+ * @returns {number}
+ */
+function moduleInsertionLine(lines, maskedLines, callLine) {
+  let statement = 0;
+  let depth = 0;
+  // What the code before a line ends with: a statement starts after a `;` or
+  // a `}`, but `else` goes on with the `if` before it.
+  let last = ";";
+  for (let line = 0; line <= callLine; line++) {
+    const code = blankBracedVariables(maskedLines[line]).trim();
+    if (!code) continue;
+    if (depth === 0 && /[;}]/.test(last) && !/^(?:[{})\]]|else\b|catch\b)/i.test(code)) statement = line;
+    for (const ch of code) {
+      if (/[{([]/.test(ch)) depth++;
+      else if (/[})\]]/.test(ch) && depth > 0) depth--;
+    }
+    last = code[code.length - 1];
+  }
+  let insertion = statement;
+  while (insertion > 0 && !maskedLines[insertion - 1].trim() && lines[insertion - 1].trim() && !/^\s*#endregion\b/i.test(lines[insertion - 1])) insertion--;
+  return insertion === 0 ? statement : insertion;
+}
+
+/**
+ * Declares the module that the `call` at `position` names and no file in the
+ * workspace declares, with the call's arguments as its parameters, above the
+ * statement the call is in, and puts the cursor in its body. Not for a module
+ * with a named raft, and not in a text template, whose code is between the
+ * text it writes.
+ *
+ * This has no diagnostic to go by: a module that isn't found may well be on
+ * the server.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {vscode.Position} position
+ * @param {import("../document-index").ListKnownModules} listKnownModules
+ * @returns {vscode.CodeAction | null}
+ */
+function createDeclareModuleAction(document, position, listKnownModules) {
+  const target = getModuleNameAt(document, position);
+  if (!target || target.isDeclaration || mayUseTemplateTags(document.getText())) return null;
+  const known = listKnownModules();
+  if (!known || createModuleLookup(document, known)(target.name).length > 0) return null;
+
+  const text = document.getText();
+  const state = createCodeScanState();
+  const maskedLines = text.split("\n").map((line) => maskNonCodeSpans(line, state));
+  const masked = maskedLines.join("\n");
+  const start = document.offsetAt(target.range.start);
+  const call = findModuleCalls(masked).find((c) => c.start === start);
+  if (!call) return null;
+  const params = call.bare ? [] : call.open === -1 ? null : parametersForCall(masked, text, call.open);
+  if (!params) return null;
+
+  const line = moduleInsertionLine(text.split("\n"), maskedLines, target.range.start.line);
+  const eol = document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
+  const list = params.length ? `<${params.join(", ")}>` : "";
+  // A comment right above would read as the new module's own (see hover).
+  const gap = line > 0 && document.lineAt(line - 1).text.trim() ? eol : "";
+  const action = new vscode.CodeAction(`Create module '${target.name}'`, vscode.CodeActionKind.QuickFix);
+  action.edit = new vscode.WorkspaceEdit();
+  // A snippet, to leave the cursor in the module's body: after a plain insert
+  // it would end up behind the `}`. VS Code turns the tab into the file's own
+  // indentation. The parameters' `$` would start a snippet variable.
+  const header = `module ${target.name}${list}`.replace(/[\\$}]/g, "\\$&");
+  const snippet = new vscode.SnippetString(`${gap}${header}${eol}{${eol}\t$0${eol}}${eol}${eol}`);
+  action.edit.set(document.uri, [vscode.SnippetTextEdit.insert(new vscode.Position(line, 0), snippet)]);
+  action.isPreferred = false;
+  return action;
+}
+
 const REFRESH_DIAGNOSTICS_COMMAND = "otterscript.refreshDiagnostics";
 /** Internal command behind the "Turn off '<code>'" quick fix; not in the palette. */
 const DISABLE_DIAGNOSTIC_RULE_COMMAND = "otterscript.disableDiagnosticRule";
@@ -396,9 +594,11 @@ const DISABLE_DIAGNOSTIC_RULE_COMMAND = "otterscript.disableDiagnosticRule";
  * @param {vscode.DiagnosticCollection} diagnostics - This extension's diagnostics
  * @param {(document: vscode.TextDocument) => void} runDiagnostics - Re-checks a
  *   document now (cancelling any pending debounced run)
+ * @param {import("../document-index").ListKnownModules} [listKnownModules] -
+ *   The workspace's modules (default: none)
  * @returns {vscode.Disposable[]}
  */
-function registerCodeActions(settings, diagnostics, runDiagnostics) {
+function registerCodeActions(settings, diagnostics, runDiagnostics, listKnownModules = () => []) {
   // ============================================================
   // FIX DISPATCH TABLE
   // ============================================================
@@ -417,8 +617,9 @@ function registerCodeActions(settings, diagnostics, runDiagnostics) {
     "unknown-vector-function": (document, diagnostic) => createUnknownFunctionFix(document, diagnostic, settings.product),
     "unknown-map-function":    (document, diagnostic) => createUnknownFunctionFix(document, diagnostic, settings.product),
     "unknown-operation":       (document, diagnostic) => createUnknownOperationFix(document, diagnostic, settings.product),
-    "unknown-argument":        createUnknownArgumentFix,
-    "missing-required-argument": createMissingArgumentFix,
+    "unknown-module":          (document, diagnostic) => createUnknownModuleFix(document, diagnostic, listKnownModules() ?? []),
+    "unknown-argument":        (document, diagnostic) => createUnknownArgumentFix(document, diagnostic, listKnownModules() ?? []),
+    "missing-required-argument": (document, diagnostic) => createMissingArgumentFix(document, diagnostic, listKnownModules() ?? []),
     "unknown-with-directive":  createUnknownDirectiveFix,
     "invalid-with-directive-value": createDirectiveValueFix,
     "unknown-await-token":     createAwaitTokenFix,
@@ -441,24 +642,27 @@ function registerCodeActions(settings, diagnostics, runDiagnostics) {
   const codeActionsProvider = vscode.languages.registerCodeActionsProvider(
       "otterscript",
       {
-        provideCodeActions(document, _range, codeActionContext) {
+        provideCodeActions(document, range, codeActionContext) {
           /** @type {vscode.CodeAction[]} */
           const actions = [];
+          /** @param {vscode.CodeAction | null | undefined} fix - Offered, and the file re-checked once it's applied */
+          const offer = (fix) => {
+            if (!fix) return;
+            fix.command = {
+              command: REFRESH_DIAGNOSTICS_COMMAND,
+              title: "Refresh OtterScript diagnostics",
+              arguments: [document.uri]
+            };
+            actions.push(fix);
+          };
 
           for (const diagnostic of codeActionContext.diagnostics) {
             if (diagnostic.source !== "OtterScript") continue;
 
             const factory = lookupOwn(FIX_FACTORIES, getDiagnosticCode(diagnostic));
-            const fix = factory?.(document, diagnostic);
-            if (fix) {
-              fix.command = {
-                command: REFRESH_DIAGNOSTICS_COMMAND,
-                title: "Refresh OtterScript diagnostics",
-                arguments: [document.uri]
-              };
-              actions.push(fix);
-            }
+            offer(factory?.(document, diagnostic));
           }
+          offer(createDeclareModuleAction(document, range.start, listKnownModules));
 
           // -- One "Turn off '<code>'" action per distinct code under the
           //    cursor, listed after the real fixes. Writes to the workspace
@@ -644,6 +848,7 @@ function registerCodeActions(settings, diagnostics, runDiagnostics) {
 module.exports = {
   createAssignmentInConditionFix,
   createAwaitTokenFix,
+  createDeclareModuleAction,
   createDirectiveValueFix,
   createForToForeachFix,
   createInvalidOperatorFix,
@@ -653,6 +858,7 @@ module.exports = {
   createUnknownArgumentFix,
   createUnknownDirectiveFix,
   createUnknownFunctionFix,
+  createUnknownModuleFix,
   createUnknownNamespaceFix,
   createUnknownOperationFix,
   nearestNamespace,

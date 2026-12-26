@@ -325,9 +325,9 @@ function hoverExecutionDirective(document, position, { product }) {
  * @type {HoverResolver}
  */
 function hoverKeyword(document, position, { product }) {
-  const range = document.getWordRangeAtPosition(position, /\bforce\s+normal\b/)
+  const range = document.getWordRangeAtPosition(position, /\bforce\s+normal\b/i)
     ?? document.getWordRangeAtPosition(position, /\b[a-zA-Z]+(?:-[a-zA-Z]+)*\b/);
-  const doc = range && lookupOwn(keywordDocs, document.getText(range));
+  const doc = range && lookupOwn(keywordDocs, document.getText(range).replace(/\s+/g, " ").toLowerCase());
   return range && doc ? new vscode.Hover(buildHoverMarkdown(doc, product), range) : undefined;
 }
 

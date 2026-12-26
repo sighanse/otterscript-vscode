@@ -64,19 +64,54 @@ function createCodeScanState() {
 /**
  * Returns true when a quote at the given index is not escaped.
  *
- * Counts the run of preceding backslashes: an even count (including zero) means
- * the quote itself is not escaped.
+ * Counts the run of preceding escape characters: an even count (including
+ * zero) means the quote itself is not escaped.
  *
  * @param {string} text
  * @param {number} index
+ * @param {"`" | "\\"} [escape] - OtterScript's escape character, the default,
+ *   or JSON's. A backslash is plain text in OtterScript: `"C:\Temp\"` is a
+ *   whole string.
  * @returns {boolean}
  */
-function isUnescapedQuoteAt(text, index) {
-  let backslashCount = 0;
-  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) {
-    backslashCount++;
+function isUnescapedQuoteAt(text, index, escape = "`") {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && text[i] === escape; i--) {
+    count++;
   }
-  return backslashCount % 2 === 0;
+  return count % 2 === 0;
+}
+
+/**
+ * Whether the quote at `index` closes its string in a line that may be a
+ * template's literal text, often JSON, or code. A backslash escapes it in
+ * JSON (`"say \"hi\""`) but not in code (`"C:\Temp\"`). A JSON string ends on
+ * its own line, so the line's last quote closes it in either.
+ *
+ * @param {string} line
+ * @param {number} index
+ * @returns {boolean}
+ */
+function closesProseString(line, index) {
+  return isUnescapedQuoteAt(line, index) &&
+    (isUnescapedQuoteAt(line, index, "\\") || !line.includes(line[index], index + 1));
+}
+
+/**
+ * Whether the `'` at `index` is an apostrophe in prose (`It's`, `the users'
+ * list`, `$PackageName's`), not a quote that opens a string: it follows a
+ * letter or digit, or is the `'s` after an expression or a tag
+ * (`$(%p.Name)'s`, `<% $x %>'s`). A quote opens after a space, a bracket, `=`,
+ * and so on. The same goes for code, where text needs no quotes
+ * (`Arguments: it's fine`).
+ *
+ * @param {string} line
+ * @param {number} index
+ * @returns {boolean}
+ */
+function isApostropheAt(line, index) {
+  if (line[index] !== "'" || index === 0) return false;
+  return /[\p{L}\p{N}]/u.test(line[index - 1]) || (/[)>]/.test(line[index - 1]) && /^s(?![\p{L}\p{N}])/u.test(line.slice(index + 1, index + 3)));
 }
 
 /**
@@ -99,7 +134,7 @@ function findBalancedParenEnd(line, openParenIndex) {
       if (ch === quote && isUnescapedQuoteAt(line, i)) quote = null;
       continue;
     }
-    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '"' || (ch === "'" && !isApostropheAt(line, i))) { quote = ch; continue; }
     if (ch === "(") depth++;
     else if (ch === ")") {
       depth--;
@@ -168,12 +203,16 @@ function findEmbeddedExpressionEnd(line, dollarIndex) {
  */
 const MODULE_NAME_TOKEN_REGEX = /[A-Za-z][\w-]*/;
 
-/** Matches a `module <Name>` declaration at line start and captures the name. */
-const MODULE_DECLARATION_REGEX = /^\s*module\s+([A-Za-z][\w-]*)/;
+/**
+ * Matches a `module <Name>` declaration at line start and captures the name.
+ * This and the `call` regexes below end with the name, which is where to find
+ * it: searching for it would find the `m` of the keyword in `module m`.
+ */
+const MODULE_DECLARATION_REGEX = /^\s*module\s+([A-Za-z][\w-]*)/i;
 /** Matches a `call [Raft::]<Name>` target and captures the module name. */
-const MODULE_CALL_TARGET_REGEX = /\bcall\s+(?:[A-Za-z][\w-]*::)?([A-Za-z][\w-]*)\b/;
+const MODULE_CALL_TARGET_REGEX = /\bcall\s+(?:[A-Za-z][\w-]*::)?([A-Za-z][\w-]*)\b/i;
 /** Global-flagged sibling of {@link MODULE_CALL_TARGET_REGEX} for `matchAll`. */
-const MODULE_CALL_TARGET_GLOBAL_REGEX = new RegExp(MODULE_CALL_TARGET_REGEX.source, "g");
+const MODULE_CALL_TARGET_GLOBAL_REGEX = new RegExp(MODULE_CALL_TARGET_REGEX.source, "gi");
 /**
  * A function call, for `matchAll`: sigil (group 1) and name (group 2), up to
  * its `(`. Not `<%`, nor a `%(` map literal.
@@ -479,7 +518,7 @@ function findExecutionDirectives(maskedText, text) {
   const withs = [];
   /** @type {AwaitStatement[]} */
   const awaits = [];
-  const keyword = /\b(with|await)\b/g;
+  const keyword = /\b(with|await)\b/gi;
   for (let match; (match = keyword.exec(maskedText));) {
     const start = match.index;
     // Not a word inside another (`$with`, `Do-with`) or a statement's text.
@@ -487,7 +526,7 @@ function findExecutionDirectives(maskedText, text) {
     if (!isStatementStart(maskedText, start)) continue;
     const after = start + match[0].length;
 
-    if (match[1] === "await") {
+    if (match[1].toLowerCase() === "await") {
       const tail = /^\s*([A-Za-z][A-Za-z0-9]*)?\s*;/.exec(maskedText.slice(after, after + 200));
       if (!tail) continue;
       const token = tail[1];
@@ -559,11 +598,12 @@ function findExecutionDirectives(maskedText, text) {
  * The one OtterScript string/comment state machine, one step at a time.
  * Classifies whatever starts at `line[i]`, advances `state` past it, and
  * returns where the next step starts. Every scanner in this module
- * ({@link scanLineState}, {@link isInStringOrComment}, and the inside-tag
- * parts of {@link maskOutsideTemplateTags} / {@link maskTemplateTagContents})
- * is a loop over this, so they cannot disagree on what is a string or comment.
+ * ({@link scanLineState}, {@link isInStringOrComment}, the inside-tag part of
+ * {@link scanTemplateLine} and {@link hasVisibleTagPair}) is a loop
+ * over this, so they cannot disagree on what is a string or comment.
  *
- * Recognized: `"..."` and `'...'` strings (backslash-escaped quotes), swim
+ * Recognized: `"..."` and `'...'` strings (backtick-escaped quotes; an
+ * apostrophe, {@link isApostropheAt}, opens none), swim
  * strings (`>>...>>`, `>END>...>END>`: `>`, up to 5 non-`>` chars, `>`, with
  * the body running until the same fish appears again, possibly lines later),
  * `/* *\/` block comments, and `#` / `//` line comments.
@@ -571,10 +611,13 @@ function findExecutionDirectives(maskedText, text) {
  * @param {string} line
  * @param {number} i - Position to classify
  * @param {CodeScanState} state - Mutated in place.
+ * @param {boolean} [prose] - The line may be a template's literal text: the
+ *   `>` of a `%>` then opens no swim string (`%><b>`), and a backslash may
+ *   escape a quote ({@link closesProseString}).
  * @returns {{ kind: ScanKind, next: number }} `next` is the index just past
  *   the classified piece (`line.length` for a line comment).
  */
-function stepCodeScan(line, i, state) {
+function stepCodeScan(line, i, state, prose = false) {
   const ch = line[i];
 
   if (state.inBlockComment) {
@@ -595,7 +638,7 @@ function stepCodeScan(line, i, state) {
   }
 
   if (state.inString) {
-    if (ch === state.quote && isUnescapedQuoteAt(line, i)) {
+    if (ch === state.quote && (prose ? closesProseString(line, i) : isUnescapedQuoteAt(line, i))) {
       state.inString = false;
       state.quote = null;
       return { kind: "stringDelimiter", next: i + 1 };
@@ -608,7 +651,7 @@ function stepCodeScan(line, i, state) {
     return { kind: "blockComment", next: i + 2 };
   }
 
-  if (ch === ">") {
+  if (ch === ">" && !(prose && line[i - 1] === "%")) {
     const swimMatch = /^>[^>]{0,5}>/.exec(line.slice(i, i + 7));
     if (swimMatch) {
       state.swimDelimiter = swimMatch[0];
@@ -616,7 +659,7 @@ function stepCodeScan(line, i, state) {
     }
   }
 
-  if (ch === '"' || ch === "'") {
+  if (ch === '"' || (ch === "'" && !isApostropheAt(line, i))) {
     state.inString = true;
     state.quote = ch;
     return { kind: "stringDelimiter", next: i + 1 };
@@ -771,6 +814,143 @@ function isTemplateTagClose(line, i, code) {
 }
 
 /**
+ * What a piece of a template line is, from {@link scanTemplateLine}: a `<%` or
+ * `%>` delimiter, literal output (`literalString` when quoted), an embedded
+ * `$` expression in it, or a {@link ScanKind} of the code in a tag.
+ *
+ * @typedef {"delimiter" | "literal" | "literalString" | "expression" | ScanKind} TemplateScanKind
+ */
+
+/** Text between a template's tags with none of the characters {@link scanTemplateLine} looks at there. */
+const LITERAL_TEXT_REGEX = /[^"'<$]+/y;
+
+/**
+ * Where the quote that closes the one at `line[index]` is, or -1 when the
+ * line has none. For a template's literal text, often JSON, so a backslash
+ * escapes a quote.
+ *
+ * @param {string} line
+ * @param {number} index
+ * @returns {number}
+ */
+function closingQuote(line, index) {
+  let close = line.indexOf(line[index], index + 1);
+  while (close !== -1 && !isUnescapedQuoteAt(line, close, "\\")) close = line.indexOf(line[index], close + 1);
+  return close;
+}
+
+/**
+ * Splits one line of a text template into pieces, in order and without gaps.
+ * The one place that decides where a tag starts and ends, so the masks below
+ * can't disagree on it.
+ *
+ * Outside a tag there is mostly no OtterScript, so only quoted spans (a `<%`
+ * inside a string literal is not a tag opener; line-local, and an apostrophe
+ * in prose is no quote) and, when asked for, embedded `$` expressions are
+ * tracked: a `#` or `//` there is no comment. Inside a tag the body IS
+ * OtterScript, so `%>` closes the tag only when it is real code -- one in a
+ * tag-body string, comment or swim-string is ignored.
+ *
+ * @param {string} line - The RAW line, before {@link maskNonCodeSpans}
+ * @param {TemplateScanState} state - Mutated in place; carries `inTemplateTag`
+ *   and the inside-tag {@link CodeScanState} across lines. Each pass over the
+ *   same lines needs a state object of its own.
+ * @param {boolean} expressions - Whether to report an embedded `$` expression
+ *   as one `expression` piece ({@link findEmbeddedExpressionEnd}) rather than
+ *   as literal text
+ * @param {(kind: TemplateScanKind, start: number, end: number) => void} visit
+ * @returns {void}
+ */
+function scanTemplateLine(line, state, expressions, visit) {
+  const code = state.code;
+  // Quotes that nothing closes from here to the line's end (`5" long`): text
+  // like any other, so a `<%` after one isn't missed while its `%>` on a later
+  // line is seen. Kept, as the search needn't be repeated for each.
+  let lone = "";
+
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+
+    if (state.inTemplateTag) {
+      // A tag never closes mid string/comment/swim, so on the next `<%` `code`
+      // is already clean; no reset needed.
+      if (isTemplateTagClose(line, i, code)) {
+        state.inTemplateTag = false;
+        visit("delimiter", i, i + 2);
+        i += 2;
+        continue;
+      }
+      const { kind, next } = stepCodeScan(line, i, code);
+      visit(kind, i, next);
+      i = next;
+      continue;
+    }
+
+    // Text that nothing below has a rule for, in one piece: most of a template.
+    LITERAL_TEXT_REGEX.lastIndex = i;
+    if (LITERAL_TEXT_REGEX.test(line)) {
+      visit("literal", i, LITERAL_TEXT_REGEX.lastIndex);
+      i = LITERAL_TEXT_REGEX.lastIndex;
+      continue;
+    }
+    if ((ch === '"' || (ch === "'" && !isApostropheAt(line, i))) && !lone.includes(ch)) {
+      const close = closingQuote(line, i);
+      if (close !== -1) {
+        visit("literalString", i, close + 1);
+        i = close + 1;
+        continue;
+      }
+      lone += ch;
+    }
+    if (ch === "<" && line[i + 1] === "%") {
+      state.inTemplateTag = true;
+      visit("delimiter", i, i + 2);
+      i += 2;
+      continue;
+    }
+    const end = expressions && ch === "$" ? findEmbeddedExpressionEnd(line, i) : -1;
+    if (end === -1) {
+      visit("literal", i, i + 1);
+      i++;
+    } else {
+      visit("expression", i, end);
+      i = end;
+    }
+  }
+}
+
+/**
+ * One line of a text template with the pieces `keep` doesn't accept blanked,
+ * length-preserving (see {@link scanTemplateLine}).
+ *
+ * @param {string} line
+ * @param {TemplateScanState} state - Mutated in place
+ * @param {boolean} expressions - See {@link scanTemplateLine}
+ * @param {(kind: TemplateScanKind) => boolean} keep
+ * @returns {string}
+ */
+function maskTemplateLine(line, state, expressions, keep) {
+  let masked = "";
+  // The piece that `masked` doesn't have yet: neighbors that are both kept, or
+  // both blanked, are added as one.
+  let from = 0;
+  let isKept = true;
+  const add = (/** @type {number} */ to) => {
+    masked += isKept ? line.slice(from, to) : " ".repeat(to - from);
+    from = to;
+  };
+  scanTemplateLine(line, state, expressions, (kind, start) => {
+    const keepThis = keep(kind);
+    if (keepThis === isKept) return;
+    add(start);
+    isKept = keepThis;
+  });
+  add(line.length);
+  return masked;
+}
+
+/**
  * Blanks every character that is NOT inside a `<% ... %>` template tag AND NOT
  * part of an embedded `$` value expression in the literal text (see
  * {@link findEmbeddedExpressionEnd}), length-preserving, so downstream code
@@ -778,144 +958,48 @@ function isTemplateTagClose(line, i, code) {
  * embedded directly in literal output (`$ToJson(...)`, `$PackageName`, ...),
  * and nothing else. The `<%` / `%>` delimiters are blanked too.
  *
- * Runs on the RAW line, before {@link maskNonCodeSpans}: outside a tag there is
- * mostly no OtterScript, so only quoted spans (a `<%` inside a string literal
- * is not a tag opener) and embedded `$` expressions are tracked; inside a tag
- * the body IS OtterScript, so `%>` closes the tag only when it is real code —
- * a `%>` in a tag-body string, line comment, block comment, or swim-string is
- * ignored, mirroring {@link scanLineState}. Callers gate this on
+ * Runs on the RAW line, before {@link maskNonCodeSpans}. Callers gate this on
  * {@link documentUsesTemplateTags} so a `.otter` file with no tags is never
  * affected.
  *
  * @param {string} line
- * @param {TemplateScanState} state - Mutated in place; carries `inTemplateTag`
- *   and the inside-tag {@link CodeScanState} across lines.
+ * @param {TemplateScanState} state - Mutated in place
  * @returns {string}
  */
 function maskOutsideTemplateTags(line, state) {
-  const chars = line.split("");
-  const code = state.code;
-  /** @type {string | null} open quote char in the literal text (line-local) */
-  let litQuote = null;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-
-    // ---- Outside a tag: blank everything except strings and embedded `$`
-    // value expressions, which are tracked/kept respectively -------------------
-    if (!state.inTemplateTag) {
-      if (litQuote) {
-        chars[i] = " ";
-        if (ch === litQuote && isUnescapedQuoteAt(line, i)) litQuote = null;
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        chars[i] = " ";
-        litQuote = ch;
-        continue;
-      }
-      if (ch === "<" && line[i + 1] === "%") {
-        chars[i] = " ";
-        chars[i + 1] = " ";
-        state.inTemplateTag = true;
-        i++;
-        continue;
-      }
-      if (ch === "$") {
-        const end = findEmbeddedExpressionEnd(line, i);
-        if (end !== -1) {
-          i = end - 1; // keep chars[i..end) as-is; outer loop's i++ lands at `end`
-          continue;
-        }
-      }
-      chars[i] = " ";
-      continue;
-    }
-
-    // ---- Inside a tag: keep the code; `%>` closes only when it is real code --
-    // A tag never closes mid string/comment/swim, so on the next `<%` `code` is
-    // already clean; no reset needed.
-    if (isTemplateTagClose(line, i, code)) {
-      chars[i] = " ";
-      chars[i + 1] = " ";
-      state.inTemplateTag = false;
-      i++;
-      continue;
-    }
-    const { kind, next } = stepCodeScan(line, i, code);
-    if (kind === "lineComment") break; // nothing after it can close the tag
-    i = next - 1; // the loop's i++ lands on `next`
-  }
-
-  return chars.join("");
+  return maskTemplateLine(line, state, true, (kind) => kind !== "literal" && kind !== "literalString" && kind !== "delimiter");
 }
 
 /**
  * The inverse of {@link maskOutsideTemplateTags}: blanks everything INSIDE a
- * `<% ... %>` template tag, length-preserving, and leaves the literal output
- * text completely untouched (not even embedded `$` expressions are blanked —
- * callers that need those gone too should mask separately). For a caller
- * that wants to see the literal text as-is (e.g. treating it as JSON), this
- * is what removes the OtterScript control-flow noise (`<% foreach ... %>`,
- * `<% } %>`, ...) without disturbing anything else.
- *
- * Uses the same tag-boundary detection as {@link maskOutsideTemplateTags}
- * (a `<%` inside a literal-text string is not a real opener; a `%>` inside a
- * tag-body string/comment/swim-string does not close the tag early), so the
- * two functions agree on exactly where tags start and end.
+ * `<% ... %>` template tag and its delimiters, length-preserving, and leaves
+ * the literal output text completely untouched (not even embedded `$`
+ * expressions are blanked -- callers that need those gone too should mask
+ * separately). For a caller that wants to see the literal text as-is (e.g.
+ * treating it as JSON).
  *
  * @param {string} line
- * @param {TemplateScanState} state - Mutated in place; carries `inTemplateTag`
- *   and the inside-tag {@link CodeScanState} across lines. Use a SEPARATE
- *   state object from any {@link maskOutsideTemplateTags} pass over the same
- *   lines -- each function's state must only ever see its own calls.
+ * @param {TemplateScanState} state - Mutated in place
  * @returns {string}
  */
 function maskTemplateTagContents(line, state) {
-  const chars = line.split("");
-  const code = state.code;
-  /** @type {string | null} open quote char in the literal text (line-local) */
-  let litQuote = null;
+  return maskTemplateLine(line, state, false, (kind) => kind === "literal" || kind === "literalString");
+}
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-
-    // ---- Outside a tag: keep the literal text as-is; only track strings
-    // (so a '<%' inside one isn't mistaken for a real tag opener) and the
-    // tag opener itself, which IS blanked. ----------------------------------
-    if (!state.inTemplateTag) {
-      if (litQuote) {
-        if (ch === litQuote && isUnescapedQuoteAt(line, i)) litQuote = null;
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        litQuote = ch;
-        continue;
-      }
-      if (ch === "<" && line[i + 1] === "%") {
-        chars[i] = " ";
-        chars[i + 1] = " ";
-        state.inTemplateTag = true;
-        i++;
-      }
-      continue;
-    }
-
-    // ---- Inside a tag: blank everything; `%>` closes only when it is real
-    // code, using the same rule as maskOutsideTemplateTags. -----------------
-    if (isTemplateTagClose(line, i, code)) {
-      chars[i] = " ";
-      chars[i + 1] = " ";
-      state.inTemplateTag = false;
-      i++;
-      continue;
-    }
-    const { next } = stepCodeScan(line, i, code);
-    for (let k = i; k < next && k < line.length; k++) chars[k] = " ";
-    i = next - 1; // the loop's i++ lands on `next`
-  }
-
-  return chars.join("");
+/**
+ * One line of a text template with the strings blanked, in the literal text
+ * and in the tags, and the tags' comments too: the literal text, the tags'
+ * code and the `<%` / `%>` delimiters stay visible, for the checks of the tags
+ * themselves. {@link maskNonCodeSpans} on the raw line would take a `#`, a
+ * `//` in a URL, an apostrophe or `><b>` in the literal text for a comment or
+ * a string, and hide the tags after it.
+ *
+ * @param {string} line
+ * @param {TemplateScanState} state - Mutated in place
+ * @returns {string}
+ */
+function maskTemplateStrings(line, state) {
+  return maskTemplateLine(line, state, false, (kind) => kind === "literal" || kind === "delimiter" || kind === "code");
 }
 
 /**
@@ -936,8 +1020,8 @@ function maskTemplateTags(text) {
  * source order, for folding. (The `<% %>` diagnostics walk the masked line
  * themselves, as they track expressions between the tags too.)
  *
- * @param {string} maskedLine - Output of {@link maskNonCodeSpans} for one line
- *   (so a `<%` inside a string or comment is already gone)
+ * @param {string} maskedLine - Output of {@link maskTemplateStrings} for one
+ *   line (so a `<%` inside a string or comment is already gone)
  * @returns {{ index: number, open: boolean }[]}
  */
 function findTemplateTagDelimiters(maskedLine) {
@@ -956,52 +1040,126 @@ function findTemplateTagDelimiters(maskedLine) {
 }
 
 /**
- * True when `text` uses OtterScript text templating: after {@link maskNonCodeSpans}
- * (so a `<%` inside a string, `#` / `//` line comment, block comment, or
- * swim-string does not count) it contains a `<%` with a later `%>`. Cheap; the
- * diagnostics engine calls it once per pass to decide whether to run
- * {@link maskOutsideTemplateTags} and the template-specific checks.
+ * Whether the document could be a text template: it has a `<%` and a `%>`
+ * anywhere. For edits that would damage a template {@link
+ * documentUsesTemplateTags} takes for a script; a script with both in a string merely misses out.
  *
- * KNOWN LIMITATION: `maskNonCodeSpans` applies OtterScript comment rules
- * everywhere, but in a text template the content outside `<% %>` is literal
- * output (JSON, Markdown, ...), where `#` / `//` are not comments. So a `<%`
- * that appears *after* an unquoted `#` or `//` on the same line is masked away
- * here, and if every `<% %>` pair in the file is hidden that way the document
- * is never treated as template-aware. This trade-off is deliberate: it keeps a
- * plain `.otter` file whose *comment* shows a `<% ... %>` example (or a
- * commented-out template line) from being misdetected as a template and having
- * its real code blanked. Realistic templates put tags on their own line or
- * after JSON/text with no bare `#` / `//`, so this rarely bites.
- *
- * @param {string} text - Full document text
+ * @param {string} text
  * @returns {boolean}
  */
-function documentUsesTemplateTags(text) {
+function mayUseTemplateTags(text) {
+  return text.includes("<%") && text.includes("%>");
+}
+
+/** The start of a block's header, where its `{` may be on the next line. */
+const BLOCK_HEADER_REGEX = /^\s*(?:\}\s*)?(?:if|else|foreach|for|with|module|try|catch)\b/i;
+
+/**
+ * Whether a text's code, without its strings and comments, is a script's: a
+ * line ends with `;`, or a keyword's block opens. Also true when there is
+ * nothing to go by: no code at all, or a string or comment that never ends,
+ * which hides the rest.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function looksLikeScript(text) {
+  const state = createCodeScanState();
+  let hasCode = false;
+  let afterHeader = false;
+  for (const line of text.split(/\r?\n/)) {
+    const code = maskNonCodeSpans(line, state).trim();
+    if (!code) continue;
+    hasCode = true;
+    if (code.endsWith(";") || (afterHeader && code.startsWith("{"))) return true;
+    afterHeader = BLOCK_HEADER_REGEX.test(code);
+    if (afterHeader && code.includes("{")) return true;
+  }
+  return !hasCode || state.inString || state.inBlockComment || Boolean(state.swimDelimiter);
+}
+
+/** Code outside strings and comments that starts none, nor a tag delimiter: what {@link hasVisibleTagPair} can skip. */
+const PLAIN_CODE_REGEX = /[^"'<%>/#]+/y;
+
+/**
+ * Whether a `<%` with a later `%>` is outside every string and comment.
+ *
+ * @param {string} text
+ * @param {boolean} prose - Read quotes as in a template's literal text, not as
+ *   in code (see {@link stepCodeScan})
+ * @returns {boolean}
+ */
+function hasVisibleTagPair(text, prose) {
   const state = createCodeScanState();
   let sawOpen = false;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const masked = maskNonCodeSpans(rawLine, state);
-    if (sawOpen) {
-      if (masked.includes("%>")) return true;
-      continue;
+  for (const line of text.split(/\r?\n/)) {
+    let i = 0;
+    while (i < line.length) {
+      if (!state.inString && !state.inBlockComment && !state.swimDelimiter) {
+        PLAIN_CODE_REGEX.lastIndex = i;
+        if (PLAIN_CODE_REGEX.test(line)) {
+          i = PLAIN_CODE_REGEX.lastIndex;
+          continue;
+        }
+      }
+      const { kind, next } = stepCodeScan(line, i, state, prose);
+      if (kind === "code") {
+        if (sawOpen && line.startsWith("%>", i)) return true;
+        if (line.startsWith("<%", i)) {
+          sawOpen = true;
+          i += 2;
+          continue;
+        }
+      }
+      i = next;
     }
-    const open = masked.indexOf("<%");
-    if (open === -1) continue;
-    sawOpen = true;
-    if (masked.indexOf("%>", open + 2) !== -1) return true;
   }
   return false;
 }
 
 /**
- * @typedef {{ name: string, line: number, character: number }} ModuleDeclarationHit
- *   `line` and `character` are 0-based; `character` is the column where the
- *   module name starts.
+ * True when `text` uses OtterScript text templating: it contains a `<%` with
+ * a later `%>` that aren't in a string or comment, read as code and as prose
+ * ({@link hasVisibleTagPair}). Cheap; the
+ * diagnostics engine calls it once per pass to decide whether to run
+ * {@link maskOutsideTemplateTags} and the template-specific checks.
+ *
+ * Those rules don't fit a template's literal text, where a `#`, a `//` or a
+ * quote starts nothing (`See http://host/<% $x %>`, `<a href="<% $x %>">`).
+ * So when every pair is hidden that way, the document is still a template
+ * unless its code {@link looksLikeScript looks like a script}, whose comment
+ * or string may show a tag as an example.
+ *
+ * KNOWN LIMITATION: a template with only hidden tags is missed when its text
+ * looks like a script, such as CSS (`color: red;`). That way round, as taking a
+ * script for a template would blank its code, and report nothing at all.
+ *
+ * @param {string} text - Full document text
+ * @returns {boolean}
  */
+function documentUsesTemplateTags(text) {
+  if (!mayUseTemplateTags(text)) return false;
+  // A script's `"C:\Temp\"` followed by another string reads as an unclosed
+  // one in prose, which can show a tag that is really in the string after it.
+  if (hasVisibleTagPair(text, true) && hasVisibleTagPair(text, false)) return true;
+  return text.includes("%>", text.indexOf("<%") + 2) && !looksLikeScript(text);
+}
+
+/**
+ * @typedef {{ name: string, line: number, character: number, params: ModuleParameter[] | null }} ModuleDeclarationHit
+ *   `line` and `character` are 0-based; `character` is the column where the
+ *   module name starts. `params` is null when the parameter list can't be
+ *   read in full (it's being typed, or is something this scanner doesn't
+ *   know), so that nothing is concluded from a list with gaps.
+ */
+
+/** How many lines a module's `< ... >` parameter list may span. */
+const MODULE_HEADER_MAX_LINES = 50;
 
 /**
  * Finds every `module <Name>` declaration in a whole source string, ignoring
- * matches inside strings, comments, and swim-strings. At most one declaration is
+ * matches inside strings, comments, swim-strings, and the text a template writes
+ * outside its `<% %>` tags. At most one declaration is
  * reported per line (the grammar allows only one). Line endings may be LF or
  * CRLF -- suitable for scanning raw file contents read from disk.
  *
@@ -1013,18 +1171,25 @@ function documentUsesTemplateTags(text) {
  * @returns {ModuleDeclarationHit[]}
  */
 function findModuleDeclarations(text) {
+  if (!/module/i.test(text)) return []; // as most files: no need to scan them
   const state = createCodeScanState();
+  const tags = text.includes("<%") && documentUsesTemplateTags(text) ? createTemplateScanState() : null;
   /** @type {ModuleDeclarationHit[]} */
   const hits = [];
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r?\n/)
+    .map((line) => maskNonCodeSpans(tags ? maskOutsideTemplateTags(line, tags) : line, state));
 
   for (let line = 0; line < lines.length; line++) {
-    const masked = maskNonCodeSpans(lines[line], state);
+    const masked = lines[line];
     const match = MODULE_DECLARATION_REGEX.exec(masked);
     if (match) {
       const name = match[1];
-      const character = masked.indexOf(name, match.index);
-      hits.push({ name, line, character });
+      const character = match.index + match[0].length - name.length;
+      // Most lists end on the line they start on; without a `<` there, one
+      // may still start on the next.
+      const onLine = masked.includes("<") ? parseModuleHeader(masked) : null;
+      const { params, complete } = onLine?.complete ? onLine : parseModuleHeader(lines.slice(line, line + MODULE_HEADER_MAX_LINES + 1).join("\n"));
+      hits.push({ name, line, character, params: complete ? params : null });
     }
   }
 
@@ -1164,7 +1329,7 @@ function getActiveParameterIndex(argsText) {
   for (let i = 0; i < argsText.length; i++) {
     const ch = argsText[i];
 
-    if ((ch === '"' || ch === "'") && !inString) {
+    if ((ch === '"' || (ch === "'" && !isApostropheAt(argsText, i))) && !inString) {
       inString = true;
       quote = ch;
       continue;
@@ -1561,7 +1726,7 @@ function findOperationArgumentContext(maskedPrefix, maskedSuffix = "") {
   // The operation or module: a dashed or plain name right before `(`, not a
   // function (`$F(`) or a map or vector literal.
   const before = text.slice(0, open);
-  const callee = /(?<![$@%\w:-])(?:([A-Za-z][A-Za-z0-9]*)::)?([A-Za-z][A-Za-z0-9-]*)\s*$/.exec(before);
+  const callee = /(?<![$@%\w:-])(?:([A-Za-z][A-Za-z0-9]*)::)?([A-Za-z][\w-]*)\s*$/.exec(before);
   if (!callee) return null;
   const module = /\bcall\s+(?:[A-Za-z]\w*::)?[A-Za-z][\w-]*\s*$/i.test(before);
 
@@ -1623,28 +1788,33 @@ function findOperationArgumentContext(maskedPrefix, maskedSuffix = "") {
 /**
  * The parameters of the module declared at the start of `maskedText` --
  * `module Name<in $path, in $count = 0, out $result>`, possibly over several
- * lines.
+ * lines -- and whether that is all of them (`complete`): the list has its `>`,
+ * and every part of it was a parameter.
  *
  * @param {string} maskedText - From the `module` line on, masked by
  *   {@link maskNonCodeSpans} (so a `>` or `,` in a default string is gone)
- * @returns {ModuleParameter[]}
+ * @returns {{ params: ModuleParameter[], complete: boolean }}
  */
-function parseModuleParameters(maskedText) {
+function parseModuleHeader(maskedText) {
   const header = MODULE_PARAMETER_LIST_OPEN_REGEX.exec(maskedText);
-  if (!header) return [];
+  if (!header) return { params: [], complete: true };
   // The parameters: split at the top-level commas up to the list's `>`, so a
   // default value's own commas (`in @tags = @($a, $b)`) stay inside it.
   /** @type {string[]} */
   const parts = [];
   let depth = 0;
   let start = header[0].length;
+  let complete = false;
   for (let i = start; i <= maskedText.length; i++) {
     const ch = maskedText[i];
     if (ch === "(" || ch === "[") depth++;
     else if ((ch === ")" || ch === "]") && depth > 0) depth--;
     else if (i === maskedText.length || (depth === 0 && (ch === "," || ch === ">"))) {
       parts.push(maskedText.slice(start, i));
-      if (ch !== ",") break;
+      if (ch !== ",") {
+        complete = ch === ">";
+        break;
+      }
       start = i + 1;
     }
   }
@@ -1652,11 +1822,26 @@ function parseModuleParameters(maskedText) {
   const params = [];
   for (const part of parts) {
     const match = /^\s*(?:(in|out|ref)\s+)?([$@%])(?:\{([^}]*)\}|([A-Za-z][\w-]*))\s*(=)?/i.exec(part);
-    if (!match) continue;
+    if (!match) {
+      // `<>` and a trailing comma leave a blank part, which is no parameter.
+      if (part.trim()) complete = false;
+      continue;
+    }
     const direction = /** @type {"in" | "out" | "ref"} */ ((match[1] ?? "in").toLowerCase());
     params.push({ name: (match[3] ?? match[4]).trim(), sigil: match[2], direction, optional: Boolean(match[5]) || direction === "out" });
   }
-  return params;
+  return { params, complete };
+}
+
+/**
+ * The parameters of the module declared at the start of `maskedText`, as far
+ * as they can be read (see {@link parseModuleHeader}).
+ *
+ * @param {string} maskedText
+ * @returns {ModuleParameter[]}
+ */
+function parseModuleParameters(maskedText) {
+  return parseModuleHeader(maskedText).params;
 }
 
 // ============================================================
@@ -1677,9 +1862,11 @@ module.exports = {
 
   // -- Text-template tags
   maskOutsideTemplateTags,
+  maskTemplateStrings,
   maskTemplateTagContents,
   maskTemplateTags,
   documentUsesTemplateTags,
+  mayUseTemplateTags,
   findTemplateTagDelimiters,
   findBalancedParenEnd,
   findEmbeddedExpressionEnd,
@@ -1699,6 +1886,7 @@ module.exports = {
   findOperationArgumentContext,
   ARGUMENT_NAME_REGEX,
   parseModuleParameters,
+  MODULE_HEADER_MAX_LINES,
 
   // -- Argument helpers
   getActiveParameterIndex,

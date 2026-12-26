@@ -376,8 +376,8 @@ describe("updateDiagnostics — assignment in condition", () => {
   it("flags a single '=' in an if", () => {
     const [d] = only("if $x = 5 { }", "assignment-in-condition");
     assert.ok(d);
-    assert.match(d.message, /Did you mean '=='/);
-    assert.equal(d.severity, DiagnosticSeverity.Warning);
+    assert.match(d.message, /'=='/);
+    assert.equal(d.severity, DiagnosticSeverity.Hint, "Otter accepts it, and Inedo's documentation uses it");
   });
 
   it("does not flag '==' in an if", () => {
@@ -397,6 +397,12 @@ describe("updateDiagnostics — assignment in condition", () => {
   it("treats a braced variable as part of the condition", () => {
     const src = "if ${my var} = 1 {\n}";
     assert.deepEqual(only(src, "assignment-in-condition").map((d) => d.range.start.character), [src.indexOf("= 1")]);
+  });
+});
+
+describe("updateDiagnostics — missing $ and literals", () => {
+  it("takes true, false and null in any casing for literals", () => {
+    for (const literal of ["true", "True", "FALSE", "Null"]) assert.deepEqual(only(`if ${literal} == $a { }`, "missing-dollar"), [], literal);
   });
 });
 
@@ -504,6 +510,131 @@ describe("updateDiagnostics — masking & cross-line state", () => {
 // unknown "Namespace::" qualifier
 // ============================================================
 
+describe("template tags after a lone quote in the text", () => {
+  it("are seen whole, not only their closing half", () => {
+    for (const source of [
+      "<% $a %>\n<a title=\"one\ntwo\"> <% if $x == 1 {\n%>\nyes\n<% } %>",
+      "<% $a %>\nPipe 5\" long <% if $x == 1 {\n%>\nyes\n<% } %>",
+    ]) assert.deepEqual(only(source, "template-unexpected-close"), [], source);
+  });
+});
+
+describe("module calls", () => {
+  const DEPLOY = "module Deploy<$Server, $Port = 80, out $Result>\n{\n}\n";
+  let version = 1;
+  /**
+   * The module-call diagnostics, as `code severity [text] message`.
+   *
+   * @param {string} source
+   * @param {any} [modules] - What `listKnownModules` returns
+   * @param {string} [uri] - The document's
+   * @returns {string[]}
+   */
+  const callIssues = (source, modules = [], uri = "file:///calls.otter") => {
+    const document = makeDocument(source, { uri, version: version++ });
+    /** @type {any[]} */
+    let issues = [];
+    updateDiagnostics(document, /** @type {any} */ ({ set: (/** @type {any} */ _uri, /** @type {any[]} */ found) => { issues = found; } }), ctx, () => modules);
+    return issues
+      .filter((d) => ["unknown-module", "unknown-argument", "missing-required-argument"].includes(getDiagnosticCode(d)))
+      .map((d) => `${getDiagnosticCode(d)} ${d.severity} [${document.getText(d.range)}] ${d.message}`);
+  };
+  /**
+   * A module of another workspace file.
+   *
+   * @param {string} name
+   * @param {any[] | null} [params]
+   */
+  const elsewhere = (name, params = []) => ({ name, params, uri: { toString: () => "file:///lib.otter" }, range: null });
+
+  it("accepts a call that matches the declaration, in any case and order", () => {
+    assert.deepEqual(callIssues(`${DEPLOY}call Deploy(Server: a);\ncall deploy(port: 1, SERVER: "b", Result => $r);\ncall Deploy($x);`), []);
+    assert.deepEqual(callIssues("module Plain\n{\n}\ncall Plain;\ncall Plain();"), []);
+  });
+
+  it("missing-required-argument: a parameter without a default, with or without parentheses", () => {
+    const [bare, empty, ...rest] = callIssues(`${DEPLOY}call Deploy;\ncall Deploy();`);
+    assert.match(bare, /^missing-required-argument .*\[Deploy\] The call of module 'Deploy' is missing its required argument 'Server'\.$/);
+    assert.equal(empty, bare);
+    assert.deepEqual(rest, []);
+    assert.equal(only(`${DEPLOY}call Deploy;`, "missing-required-argument")[0].severity, DiagnosticSeverity.Warning);
+  });
+
+  it("unknown-argument: any name the module doesn't declare, a typo counting as the parameter it looks like", () => {
+    const issues = callIssues(`${DEPLOY}call Deploy(Sever: a, Colour: b);`);
+    assert.equal(issues.length, 2, issues.join("\n"));
+    assert.match(issues[0], /\[Sever\] Module 'Deploy' has no parameter 'Sever'\. Did you mean 'Server'\?$/);
+    assert.match(issues[1], /\[Colour\] Module 'Deploy' has no parameter 'Colour'\.$/);
+    assert.equal(only(`${DEPLOY}call Deploy(Sever: a);`, "unknown-argument")[0].severity, DiagnosticSeverity.Warning);
+  });
+
+  it("unknown-module: only when a declared module has a similar name, as a hint", () => {
+    const [issue] = callIssues(`${DEPLOY}call Deplyo(Server: a);`);
+    assert.match(issue, /^unknown-module .*\[Deplyo\] No file in the workspace declares a module 'Deplyo'\. Did you mean 'Deploy'\?$/);
+    assert.equal(only(`${DEPLOY}call Deplyo;`, "unknown-module")[0].severity, DiagnosticSeverity.Hint);
+    assert.deepEqual(callIssues(`${DEPLOY}call SomethingElse(a: 1);`), []);
+    assert.deepEqual(callIssues("call Deplyo;"), [], "no module to compare it with");
+    assert.deepEqual(callIssues("module Deploy-Web1\n{\n}\ncall Deploy-Web2;"), [], "a numbered sibling is no typo");
+  });
+
+  it("checks calls of another file's module, once the workspace is indexed", () => {
+    const source = "call Remote(Nmae: 1);\ncall Remtoe(Name: 1);";
+    const remote = elsewhere("Remote", [{ name: "Name", sigil: "$", direction: "in", optional: false }]);
+    assert.equal(callIssues(source, [remote]).length, 2);
+    assert.deepEqual(callIssues(source, null), [], "not indexed yet");
+    assert.deepEqual(callIssues(source, []), [], "not declared in the workspace");
+  });
+
+  it("asks for the workspace's modules only when a call needs them", () => {
+    let asked = 0;
+    const check = (/** @type {string} */ source) => updateDiagnostics(makeDocument(source), /** @type {any} */ ({ set() {} }), ctx, () => { asked++; return []; });
+    check(`${DEPLOY}call Deploy(Server: a);\nLog-Information "call Other;";`);
+    assert.equal(asked, 0);
+    check(`${DEPLOY}call Other;`);
+    assert.equal(asked, 1);
+  });
+
+  it("goes by the file's own text, not by what the index still has of it", () => {
+    const source = "module Newer\n{\n}\ncall Olds;";
+    const old = elsewhere("Old");
+    assert.equal(callIssues(source, [old], "file:///main.otter").length, 1, "another file's module");
+    assert.deepEqual(callIssues(source, [old], old.uri.toString()), [], "its own, since renamed");
+  });
+
+  it("reports nothing it can't be sure of", () => {
+    for (const source of [
+      "call Raft::Deplyo;", // in a raft, which isn't in the workspace
+      "call Raft::Deploy;",
+      "module Deploy\n{\n}\ncall Deploy;", // declared twice, with other parameters
+      "Log-Information please call Deplyo;",
+      "# call Deplyo;\nLog-Information \"call Deplyo;\";",
+      "call Deploy(Sever: a", // not closed yet
+    ]) assert.deepEqual(callIssues(DEPLOY + source), [], source);
+    assert.deepEqual(callIssues("module Half<$A, B>\n{\n}\ncall Half(C: 1);"), [], "a parameter list it can't read");
+    assert.deepEqual(callIssues("call Twice(X: 1);", [elsewhere("Twice"), elsewhere("Twice")]), [], "declared in two files");
+  });
+
+  it("checks the calls in a template's tags, not the text it writes", () => {
+    assert.equal(callIssues("<%\nmodule Deploy\n{\n}\ncall Deplyo;\n%>\n{ call Deplyo; }").length, 1);
+  });
+
+  it("leaves out a call with the name on the next line, which nothing else finds either", () => {
+    const deploy = elsewhere("Deploi");
+    assert.deepEqual(callIssues(`${DEPLOY}call\n  Deploi(Path: 1);`, [deploy]), []);
+  });
+
+  it("stays fast with many unknown modules called and many known", () => {
+    const known = Array.from({ length: 2000 }, (_, i) => elsewhere(`Module-${i.toString(36)}-abcdefgh`));
+    const source = Array.from({ length: 2000 }, (_, i) => `call Mdule-${i.toString(36)}-zbcdefgh;`).join("\n");
+    assertLinearTime(() => callIssues(source, known));
+  });
+
+  it("takes time in proportion to the number of calls", () => {
+    const source = `${DEPLOY}${"call Deploy(Server: $f(1, 2), Port: 3);\n".repeat(8000)}`;
+    assert.deepEqual(assertLinearTime(() => callIssues(source)), []);
+  });
+});
+
 describe("updateDiagnostics — unknown namespace", () => {
   /** @param {string} source */
   const namespaceIssues = (source) => only(source, "unknown-namespace");
@@ -514,11 +645,28 @@ describe("updateDiagnostics — unknown namespace", () => {
     }
   });
 
-  it("knows BuildMaster's own namespaces, but not an extension's name (InedoCore::)", () => {
+  it("knows BuildMaster's own namespaces", () => {
     for (const source of ["DB::Backup-Database;", "Packages::Attach-Package;", "System::Backup-Application;"]) {
       assert.deepEqual(namespaceIssues(source), [], source);
     }
-    assert.equal(namespaceIssues("InedoCore::Sleep 5;").length, 1);
+  });
+
+  it("accepts InedoCore:: before an operation without a namespace, as Core::", () => {
+    for (const source of ["InedoCore::Exec testcommand;", "inedocore::Sleep 5;", "InedoCore::Send-Email(To: a, Subject: b);"]) {
+      assert.deepEqual(namespaceIssues(source), [], source);
+      assert.deepEqual(only(source, "unknown-operation"), [], source);
+    }
+    assert.equal(only("InedoCore::Bogus-Op;", "unknown-operation").length, 1);
+    assert.equal(only('InedoCore::Copy-Files(From: "a");', "missing-required-argument").length, only('Core::Copy-Files(From: "a");', "missing-required-argument").length);
+  });
+
+  it("knows an operation in any casing, and checks its arguments", () => {
+    for (const source of ["log-information test;", "LOG-DEBUG x;", "Core::log-warning x;", "dotnet::build x;"]) {
+      assert.deepEqual(only(source, "unknown-operation"), [], source);
+    }
+    assert.equal(only("log-informaton test;", "unknown-operation").length, 1);
+    const [d] = only('copy-files(\n  From: "a"\n);', "missing-required-argument");
+    assert.equal(d.message, "'copy-files' is missing its required argument 'To'.");
   });
 
   it("checks operations only under namespaces whose operations are documented", () => {
@@ -659,6 +807,27 @@ describe("updateDiagnostics — unknown namespace", () => {
 // ============================================================
 // text-template (<% ... %>) structural checks  (phase 1)
 // ============================================================
+
+describe("template tags after text that looks like a string or comment", () => {
+  it("checks the tags after an apostrophe, on its line and on later ones", () => {
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's here <% end %>\n").map((d) => d.code).sort(), ["template-end-keyword", "unbalanced-symbol"]);
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's here\n<% end %>\n").map((d) => d.code).sort(), ["template-end-keyword", "unbalanced-symbol"]);
+  });
+
+  it("reports nothing in a valid template with apostrophes", () => {
+    assert.deepEqual(diagnose("<% if $a == 1 { %>\nIt's $PackageName's <% if $b == 'x' { %>first<% } %>\nDon't\n<% } %>\n"), []);
+  });
+
+  it("checks the tags after a URL, a heading and an HTML element", () => {
+    for (const text of ["https://example.com ", "## Title ", "<b>x</b> ", "<% $x %><b>y</b> "]) {
+      assert.equal(only(`<% if $a == 1 { %>\n${text}<% end %>\n`, "template-end-keyword").length, 1, text);
+    }
+  });
+
+  it("still leaves out a tag in quoted literal text, and '%>' in a tag's string or comment", () => {
+    assert.deepEqual(diagnose('<% $x = "a %> b"; /* %> */ %>\n"use <% end %> here"\n$x'), []);
+  });
+});
 
 describe("updateDiagnostics - template <% %> structural checks", () => {
   /** @param {string} src */
@@ -1141,6 +1310,180 @@ describe("updateDiagnostics — with directives and await", () => {
   });
 });
 
+describe("updateDiagnostics — escapes and unquoted text", () => {
+  /** @param {string} source */
+  const codes = (source) => diagnose(source).map((d) => d.code);
+
+  it("takes a backslash before a closing quote for text: the escape character is the backtick", () => {
+    assert.deepEqual(codes('Copy-Files\n(\n    From: "C:\\A\\",\n    To: "D:\\B\\"\n);'), []);
+    assert.deepEqual(codes("Copy-Files(From: 'C:\\A\\', To: 'D:\\B\\');"), []);
+    assert.deepEqual(codes('Copy-Files(From: "say `"(`"", To: "b");'), []);
+  });
+
+  it("still checks the lines after a path that ends in a backslash", () => {
+    assert.deepEqual(codes('Ensure-Directory "C:\\T\\";\nEnsure-Direktory "x";'), ["unknown-operation"]);
+  });
+
+  it("doesn't take a script for a template because of such a path", () => {
+    assert.deepEqual(codes('Ensure-Directory "C:\\T\\";\nEnsure-Direktory "<% %>";'), ["unknown-operation"]);
+  });
+
+  it("keeps a backslash-escaped quote in a template's JSON in its string", () => {
+    assert.deepEqual(codes('{\n  "a": "say \\"<% x\\" ok",\n  "b": "$PackageName"\n}\n<% if $x { %>\n<% } %>'), []);
+  });
+
+  it("takes an apostrophe in unquoted text for text", () => {
+    assert.deepEqual(codes("Exec\n(\n    FileName: x.exe,\n    Arguments: it's fine\n);"), []);
+    assert.deepEqual(codes("Log-Information Don't stop;\nEnsure-Direktory x;"), ["unknown-operation"]);
+    assert.deepEqual(codes("if $Compare($a, ==, 'x') || $b=='(' {\n}"), []);
+  });
+
+  it("knows an escaped template tag, also one closed on a later line", () => {
+    assert.deepEqual(codes("<% if $x { %>\nWrite <`% x %> here, or <`%\n%>.\n<% } %>"), []);
+    assert.deepEqual(codes("<% if $x { %>\n<`% a %> %>\n<% } %>"), ["template-unexpected-close"], "one closer for each");
+  });
+
+  it("flags an unknown namespace only on an operation, not in a value", () => {
+    assert.deepEqual(codes("ProGet::Get-Package\n(\n    From: global::Creds, Source: feed::internal\n);").filter((c) => c === "unknown-namespace"), []);
+    assert.deepEqual(only("Exec\n(\n    FileName:\n        global::Creds,\n    Arguments: x\n);", "unknown-namespace"), []);
+    assert.equal(only("{ Frobnicate::Do-Thing a; }", "unknown-namespace").length, 1);
+  });
+});
+
+describe("updateDiagnostics — statements out of place", () => {
+  /**
+   * Each diagnostic of `code` in `source` as `line:start-end`.
+   *
+   * @param {string} source
+   * @param {string} code
+   * @returns {string[]}
+   */
+  const where = (source, code) => only(source, code).map((d) => `${d.range.start.line}:${d.range.start.character}-${d.range.end.character}`);
+
+  it("misplaced-global: a global declaration after another statement, or in a block", () => {
+    assert.deepEqual(where("##AH:UseTextMode\nglobal $a = 1;\nglobal @b = @(1);\nset $x = 1;\nglobal $c = 2;", "misplaced-global"), ["4:0-6"]);
+    assert.deepEqual(where("{\n  global $c = 2;\n}", "misplaced-global"), ["1:2-8"]);
+    assert.equal(only("warn;\nglobal $c = 2;", "misplaced-global")[0].severity, DiagnosticSeverity.Error, "Otter rejects the script");
+  });
+
+  it("misplaced-global: leaves set global, a module declared before it, strings and comments alone", () => {
+    assert.deepEqual(where('# global $a\nmodule M {\n  warn;\n}\nglobal ${my var} = "x;";\nset global $b = 1;\nset $c = "\nglobal $d";', "misplaced-global"), []);
+  });
+
+  it("nested-lock: a lock in a locked block, however deep", () => {
+    assert.deepEqual(where("with lock=a {\n  if $x {\n    with retry=2, lock {\n    }\n  }\n}", "nested-lock"), ["2:18-22"]);
+    assert.deepEqual(where("with lock=a {\n}\nwith lock=b {\n  with retry=2 {\n  }\n}", "nested-lock"), []);
+    assert.deepEqual(where("with lock=a {\n  module M {\n    with lock=b {\n    }\n  }\n}", "nested-lock"), [], "a module runs where it's called");
+  });
+
+  it("break-outside-loop: break and continue without a foreach around them", () => {
+    assert.deepEqual(where("foreach $a in @b {\n  if $a == 1 { continue; } else { break; }\n}\nbreak;\nif $x { continue; }", "break-outside-loop"), ["3:0-5", "4:8-16"]);
+    assert.deepEqual(where("foreach server in @s\n{\n  try { break; } catch { continue; }\n}", "break-outside-loop"), []);
+    assert.deepEqual(where("module M {\n  break;\n}", "break-outside-loop"), [], "its call may be in a loop");
+    assert.deepEqual(where("Log-Information break;\nset $x = ${break};", "break-outside-loop"), []);
+  });
+
+  it("orphaned-block: an else without its if, or a catch without its try", () => {
+    assert.deepEqual(where("else { }", "orphaned-block"), ["0:0-4"]);
+    assert.deepEqual(where("if $a {\n}\nwarn;\nelse {\n}", "orphaned-block"), ["3:0-4"]);
+    assert.deepEqual(where("if $a { } else { } else { }", "orphaned-block"), ["0:19-23"], "a second else");
+    assert.deepEqual(where("try { } else { }\nif $a { } catch { }", "orphaned-block"), ["0:8-12", "1:10-15"], "each other's");
+    assert.deepEqual(where("if $a {\n  warn;\nelse {\n}\n}", "orphaned-block"), ["2:0-4"], "the '}' before it is missing");
+    assert.deepEqual(where("foreach $a in @b { } catch { }", "orphaned-block"), ["0:21-26"]);
+    const [d] = only("catch { }", "orphaned-block");
+    assert.equal(d.message, "'catch' without a 'try' block right before it.");
+    assert.equal(d.severity, DiagnosticSeverity.Error, "Otter rejects the script");
+  });
+
+  it("orphaned-block: leaves whole statements alone, whatever stands between their blocks", () => {
+    for (const source of [
+      "if $a { } else { }",
+      "if $a\n{\n}\n# why\nelse\n{\n  if $b { warn; } else { try { } catch { } }\n}",
+      "if $a { } else if $b { } else { }",
+      "try { warn } /* } */ catch { error; }",
+      "IF $a { } Else { }",
+      "if ${a b} { } else { }",
+      "module M {\n  if $a { } else { }\n}\nif $a { } else { }",
+      "Log-Information else { };",
+      'set $x = "else {";',
+    ]) assert.deepEqual(where(source, "orphaned-block"), [], source);
+    assert.deepEqual(where("if $a { } } else { }", "orphaned-block"), [], "unbalanced already");
+    assert.deepEqual(where("set $x = 1\nif $a { } else { }", "orphaned-block"), [], "only a ';' is missing");
+  });
+
+  it("checks no template, where only if and foreach work", () => {
+    assert.deepEqual(diagnose("<% foreach $a in @b { %>$a<% if $a == 1 { break; } %><% } %><% break; %>").map((d) => d.code), []);
+  });
+
+  it("orphaned-block: checks no text that may be a template", () => {
+    const source = "See http://a.b/<% if $a { %>\nx; y\n<% } else { %>\nz\n<% } %>";
+    assert.deepEqual(where(source, "orphaned-block"), []);
+  });
+
+  it("survives unmatched braces and takes time linear in the nesting", () => {
+    assert.deepEqual(where("}}}\nglobal $a = 1;", "break-outside-loop"), []);
+    const source = "with lock=a {\n  foreach $i in @l { break; }\n".repeat(20000);
+    assert.equal(assertLinearTime(() => only(source, "nested-lock")).length, 19999);
+  });
+});
+
+describe("updateDiagnostics — a name that is also part of the keyword before it", () => {
+  /**
+   * @param {string} source
+   * @param {string} code
+   * @returns {number[]}
+   */
+  const columns = (source, code) => only(source, code).map((d) => d.range.start.character);
+
+  it("marks the name, not the keyword", () => {
+    assert.deepEqual(columns("if i == 1 { }", "missing-dollar"), [3]);
+    assert.deepEqual(columns("if ( f == 1) { }", "missing-dollar"), [5]);
+    assert.deepEqual(columns("module mod { }\nmodule mod { }", "duplicate-module"), [7]);
+  });
+});
+
+describe("updateDiagnostics — keywords in any casing, as Otter accepts them", () => {
+  const KEYWORDS = /(?<![\w$@%-])(?:if|else|foreach|with|module|call|global|set|try|catch|break|await|async|lock|raise-error)(?![\w-])/g;
+  /** @param {string} source */
+  const found = (source) => diagnose(source).map((d) => `${d.code}@${d.range.start.line}:${d.range.start.character}`).sort();
+
+  for (const source of [
+    "if x == 1 { }",
+    "if $a = 1 { }",
+    "if $a & $b { }",
+    "warn;\nglobal $x = $x;",
+    "with lock=a {\n  with lock=b { }\n}",
+    "break;",
+    "foreach $a in @b { break; }",
+    "module M<$a> { break; }\ncall M;\ncall M(b: 1, a: 2);",
+    "module M { }\nmodule M { }",
+    "module Deploy { }\ncall Deplyo;",
+    "set $x = 1;\ncall Raft::Other;",
+    "set $x = 1;\ncall Other;",
+    "with retyr=3 { }",
+    "with async=build { }\nawait biuld;",
+    "if $a { } else { }\ntry { } catch { }\nelse { }",
+    'raise-error "x";',
+  ]) {
+    it(source.replaceAll("\n", " "), () => {
+      const expected = found(source);
+      assert.deepEqual(found(source.replace(KEYWORDS, (word) => word[0].toUpperCase() + word.slice(1))), expected);
+      assert.deepEqual(found(source.replace(KEYWORDS, (word) => word.toUpperCase())), expected);
+    });
+  }
+});
+
+describe("updateDiagnostics — a template whose tags all follow a # or //", () => {
+  it("is checked as a template: its text isn't code", () => {
+    for (const source of [
+      "See http://a.b/<% $x %>\n{ it's (text",
+      "# Release <% if $x { %>\nNow (finally\n# <% } else { %>\nLater\n# <% } %>",
+    ]) assert.deepEqual(diagnose(source), [], source);
+    assert.deepEqual(diagnose("# Notes <% if $x %>").map((d) => d.code), [], "nothing but a comment");
+    assert.ok(diagnose("Notes # <% if $x %>\ntext").some((d) => d.code === "template-missing-brace"));
+  });
+});
+
 describe("updateDiagnostics — unused variables", () => {
   /**
    * Each unused-variable diagnostic in `source` as `line:start-end`.
@@ -1200,6 +1543,7 @@ describe("updateDiagnostics — unused variables", () => {
       "Apply-Template(Asset: report, OutputVariable => $out);",
       "PSCall Script;",
       "InedoCore::PSCall Script;",
+      "pscall Script;",
       'OSExec(Text: "Log-Information `$x;");',
       "Exec(FileName: a.exe, ImportVariables: true);",
     ]) {

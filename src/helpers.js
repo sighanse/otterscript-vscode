@@ -40,6 +40,7 @@ const { isInStringOrCommentDoc } = require("./document-index");
  *   signatureHelpEnabled: boolean,
  *   codeLensEnabled: boolean,
  *   workspaceSymbolsEnabled: boolean,
+ *   formattingEnabled: boolean,
  *   parameterNameHints: boolean,
  *   diagnosticRules: Readonly<Record<string, string>>,
  *   adaptiveCardMaxVersion: string,
@@ -63,6 +64,7 @@ function loadConfig() {
     signatureHelpEnabled: config.get("signatureHelp.enable", true),
     codeLensEnabled: config.get("codeLens.enable", true),
     workspaceSymbolsEnabled: config.get("workspaceSymbols.enable", true),
+    formattingEnabled: config.get("formatting.enable", true),
     parameterNameHints: config.get("inlayHints.parameterNames", true),
     diagnosticRules: config.get("diagnostics.rules", {}),
     adaptiveCardMaxVersion: config.get("adaptiveCards.maxVersion", "1.6"),
@@ -97,7 +99,8 @@ function isReadOnlyView(document) {
 
 /**
  * Set of identifier names that are valid without a '$' prefix in conditions.
- * These are language literals, not user-defined variables.
+ * These are language literals, not user-defined variables. Lower-cased: casing
+ * doesn't matter.
  *
  * Used by diagnostics to avoid false "missing $" errors on literals.
  * @readonly
@@ -643,19 +646,25 @@ function lookupOwn(table, key) {
  *
  * @param {string} a
  * @param {string} b
+ * @param {number} [limit] - Distances above it aren't worked out: `Infinity`
  * @returns {number}
  */
-function editDistance(a, b) {
+function editDistance(a, b, limit = Infinity) {
+  if (Math.abs(a.length - b.length) > limit) return Infinity;
   const rows = a.length + 1;
   const cols = b.length + 1;
   /** @type {number[]} */
   let prev = Array.from({ length: cols }, (_, i) => i);
   for (let i = 1; i < rows; i++) {
     const curr = [i];
+    let least = i;
     for (let j = 1; j < cols; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+      if (curr[j] < least) least = curr[j];
     }
+    // No later row gets below this one's least.
+    if (least > limit) return Infinity;
     prev = curr;
   }
   return prev[cols - 1];
@@ -674,16 +683,16 @@ function editDistance(a, b) {
 function closestMatch(value, candidates) {
   const lower = value.toLowerCase();
   let best;
-  let bestDistance = Infinity;
+  // Only a plausible typo, not an unrelated word.
+  let bestDistance = Math.max(2, Math.ceil(value.length / 3)) + 1;
   for (const candidate of candidates) {
-    const d = editDistance(lower, candidate.toLowerCase());
+    const d = editDistance(lower, candidate.toLowerCase(), bestDistance - 1);
     if (d < bestDistance) {
       bestDistance = d;
       best = candidate;
     }
   }
-  // Only a plausible typo, not an unrelated word.
-  return bestDistance <= Math.max(2, Math.ceil(value.length / 3)) ? best : undefined;
+  return best;
 }
 
 // ============================================================

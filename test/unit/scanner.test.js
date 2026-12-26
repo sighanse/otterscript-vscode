@@ -88,7 +88,7 @@ describe("createCodeScanState", () => {
 // ============================================================
 
 describe("isUnescapedQuoteAt", () => {
-  it("is true when no backslash precedes the quote", () => {
+  it("is true when no backtick precedes the quote", () => {
     assert.equal(isUnescapedQuoteAt('a"', 1), true);
   });
 
@@ -96,16 +96,19 @@ describe("isUnescapedQuoteAt", () => {
     assert.equal(isUnescapedQuoteAt('"abc"', 0), true);
   });
 
-  it("is false with a single (odd) preceding backslash — the quote is escaped", () => {
-    assert.equal(isUnescapedQuoteAt('a\\"', 2), false);
+  it("is false with an odd number of preceding backticks — the quote is escaped", () => {
+    assert.equal(isUnescapedQuoteAt('a`"', 2), false);
+    assert.equal(isUnescapedQuoteAt('a```"', 4), false);
   });
 
-  it("is true with two (even) preceding backslashes — the backslash is escaped, not the quote", () => {
-    assert.equal(isUnescapedQuoteAt('a\\\\"', 3), true);
+  it("is true with an even number of them — the backtick is escaped, not the quote", () => {
+    assert.equal(isUnescapedQuoteAt('a``"', 3), true);
   });
 
-  it("is false with three (odd) preceding backslashes", () => {
-    assert.equal(isUnescapedQuoteAt('a\\\\\\"', 4), false);
+  it("is true after a backslash, unless that is the escape character asked for", () => {
+    assert.equal(isUnescapedQuoteAt('a\\"', 2), true);
+    assert.equal(isUnescapedQuoteAt('a\\"', 2, "\\"), false);
+    assert.equal(isUnescapedQuoteAt('a\\\\"', 3, "\\"), true);
   });
 });
 
@@ -175,8 +178,8 @@ describe("maskNonCodeSpans", () => {
   });
 
   it("keeps a string open across an escaped quote", () => {
-    // "a\"b" is one 6-char string literal; the space + tail are code.
-    const line = '"a\\"b" tail';
+    // "a`"b" is one 6-char string literal; the space + tail are code.
+    const line = '"a`"b" tail';
     assert.equal(mask(line), blank(line, 0, 6));
   });
 
@@ -371,7 +374,9 @@ describe("getActiveParameterIndex", () => {
   });
 
   it("handles an escaped quote inside a string without ending it", () => {
-    assert.equal(getActiveParameterIndex('"a\\",b", c'), 1);
+    assert.equal(getActiveParameterIndex('"a`",b", c'), 1);
+    assert.equal(getActiveParameterIndex('"C:\\\\a\\\\", c'), 1);
+    assert.equal(getActiveParameterIndex("it's, c"), 1);
   });
 });
 
@@ -450,13 +455,22 @@ describe("findModuleDeclarations", () => {
       "}",
     ].join("\n");
     assert.deepEqual(findModuleDeclarations(text), [
-      { name: "DeployApp", line: 1, character: 7 },
-      { name: "Indented-One", line: 4, character: 10 },
+      { name: "DeployApp", line: 1, character: 7, params: [] },
+      { name: "Indented-One", line: 4, character: 10, params: [{ name: "x", sigil: "$", direction: "out", optional: true }] },
     ]);
   });
 
   it("returns an empty array when there are no declarations", () => {
     assert.deepEqual(findModuleDeclarations("call DeployApp;\nLog-Error 'x';"), []);
+  });
+
+  it("reads the parameters, or none at all from a list it can't read in full", () => {
+    const params = (/** @type {string} */ text) => findModuleDeclarations(text)[0].params?.map((p) => p.name + (p.optional ? "?" : ""));
+    assert.deepEqual(params("module A\n<\n  $One, # the first\n  $Two = \"a > b, c\",\n>\n{\n}"), ["One", "Two?"]);
+    assert.deepEqual(params("module A<> {\n}"), []);
+    assert.equal(params("module A<$One, Two> {\n}"), undefined, "a part that is no parameter");
+    assert.equal(params("module A<Two, $One> {\n}"), undefined, "also when a parameter follows it");
+    assert.equal(params("module A<$One\n{\n}"), undefined, "no closing '>'");
   });
 
   it("handles CRLF line endings (raw file reads)", () => {
@@ -474,13 +488,13 @@ describe("findModuleDeclarations", () => {
       "module TheRealOne {",
     ].join("\n");
     assert.deepEqual(findModuleDeclarations(text), [
-      { name: "TheRealOne", line: 5, character: 7 },
+      { name: "TheRealOne", line: 5, character: 7, params: [] },
     ]);
   });
 
   it("reports at most one declaration per line", () => {
     const hits = findModuleDeclarations("module First module Second");
-    assert.deepEqual(hits, [{ name: "First", line: 0, character: 7 }]);
+    assert.deepEqual(hits, [{ name: "First", line: 0, character: 7, params: [] }]);
   });
 
   it("does not match a bare 'module' keyword with no name", () => {
@@ -632,13 +646,18 @@ describe("maskOutsideTemplateTags", () => {
     }
   });
 
-  // Known limitation, to fix: literal text tracks quotes so that a `<%` in a
-  // quoted string isn't a tag, but an apostrophe in prose isn't a quote, and
-  // here it hides every tag after it on the line (with their diagnostics,
-  // hover and completion).
-  it("sees a tag after an apostrophe in prose", { todo: "an apostrophe opens a quoted span in literal text" }, () => {
+  it("sees a tag after an apostrophe in prose", () => {
     assert.equal(mask("It's <% $x %> today").trim(), "$x");
     assert.equal(mask("Don't forget: <% Log-Information hi; %>").trim(), "Log-Information hi;");
+    assert.equal(mask("the users' list: <% $x %>").trim(), "$x");
+    assert.equal(mask("$PackageName's <% $x %>").replace(/\s+/g, " ").trim(), "$PackageName $x");
+    assert.equal(mask("$(%p.Name)'s <% $x %>").replace(/\s+/g, " ").trim(), "$(%p.Name) $x");
+    assert.equal(mask("H\u00e5kon p\u00e5's <% $x %>").trim(), "$x", "any letter, not only ASCII");
+  });
+
+  it("still skips a tag in a single-quoted string", () => {
+    assert.equal(mask("title='<% no %>' <% $x %>").trim(), "$x");
+    assert.equal(mask("('<% no %>') <% $x %>").trim(), "$x");
   });
 });
 
@@ -703,6 +722,15 @@ describe("documentUsesTemplateTags", () => {
     assert.equal(documentUsesTemplateTags("a <% b %> c"), true);
   });
 
+  it("is true after an apostrophe in prose", () => {
+    assert.equal(documentUsesTemplateTags("It's here:\n<% if $x { %>\nyes\n<% } %>"), true);
+  });
+
+  it("is true for a tag right before a short HTML element", () => {
+    // `><b>` after the `%` looks like a swim string's opening fish.
+    assert.equal(documentUsesTemplateTags("<% if $x { %><b>yes</b>"), true);
+  });
+
   it("is true when the tags span lines", () => {
     assert.equal(documentUsesTemplateTags("<%\n  foreach $x in @y {\n%>\n<% } %>"), true);
   });
@@ -712,11 +740,44 @@ describe("documentUsesTemplateTags", () => {
     assert.equal(documentUsesTemplateTags("close %> first\nthen open <%"), false);
   });
 
-  it("documented limitation: a '<%' after an unquoted # / // on its line is not seen", () => {
-    // Trade-off: this also keeps a plain .otter file whose comment shows a
-    // template example from being misdetected as a template.
-    assert.equal(documentUsesTemplateTags("heading # 3   <% if $x { %>y<% } %>"), false);
-    assert.equal(documentUsesTemplateTags("# example: <% foreach $x in @y { %>..<% } %>"), false);
+  it("is true for tags that all follow a # or //, or are all in quotes, in text that isn't a script", () => {
+    for (const text of [
+      "heading # 3   <% if $x { %>y<% } %>",
+      "See http://a.b/<% $x %> for more",
+      "# Release <% $Name %>\r\n\r\nOut now (finally",
+      "color #<% $c %>;\n{",
+      '<a href="<% $url %>">x (</a>',
+      '{\n  "text": "say \\"hi\\" <% $Name %>"\n}',
+      "If you like # <% $x %>\nread this",
+    ]) assert.equal(documentUsesTemplateTags(text), true, text);
+  });
+
+  it("is false for a script that only shows tags in its comments or strings", () => {
+    for (const text of [
+      "# example: <% foreach $x in @y { %>..<% } %>",
+      "# <% $x %>\nset $x = 1; # why\nLog-Information $x (",
+      "# <% $x %>\nif $x\n\n# then\n{\n",
+      "/* <%\n%> */\nForeach $x in @y {",
+      "} else { # <% $x %>",
+      '# <% $x %>\nset $x = "not closed',
+      "Copy-Files\n(\n  From: a, # <% $x %>\n  To: b\n);",
+    ]) assert.equal(documentUsesTemplateTags(text), false, text);
+  });
+
+  it("is false for a script with a string that ends in a backslash before a tag in another", () => {
+    const script = 'module Deploy<$a>\n{\n  Copy-Files(From: "C:\\src\\", To: $a, Note: "<% x %>");\n}\n';
+    assert.equal(documentUsesTemplateTags(script), false);
+    assert.deepEqual(findModuleDeclarations(script).map((m) => m.name), ["Deploy"]);
+    // The same quotes in JSON, where the backslash escapes them.
+    assert.equal(documentUsesTemplateTags('{ "t": "say \\"hi\\"", "u": "<% $x %>" }'), true);
+  });
+
+  it("documented limitation: hidden tags are missed when a line of the text ends as a statement", () => {
+    assert.equal(documentUsesTemplateTags("a # <% $x %>\nfirst;\nsecond"), false);
+  });
+
+  it("takes time linear in the text when every tag is hidden", () => {
+    assert.equal(assertLinearTime(() => documentUsesTemplateTags("see # <% $x %>\nif this      \n\n".repeat(20000))), true);
   });
 
   it("is false for plain OtterScript", () => {

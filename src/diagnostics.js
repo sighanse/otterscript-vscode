@@ -7,7 +7,7 @@
  * `$`, symbol balance, unknown functions, operations and namespaces, `if`
  * condition operators, `for` loops, and (in a text template) the `<% %>` tag
  * checks. Over the whole masked document afterwards: duplicate map keys and
- * modules, argument counts and names, `with` directives and `await` tokens,
+ * modules, module calls, argument counts and names, `with` directives and `await` tokens,
  * and the Adaptive Card checks (adaptivecard.js). {@link DIAGNOSTIC_CODES}
  * lists every code emitted.
  */
@@ -27,15 +27,18 @@ const {
   isDocumentedName,
   NAMESPACES,
   keywordDocs,
+  lookupOperation,
   operationArguments,
   operationDocs,
   operationVariants,
 } = require("./language-data");
+const { isBuiltInPrefix } = require("./namespaces");
 const {
   ARGUMENT_NAME_REGEX,
   createCodeScanState,
   createTemplateScanState,
   documentUsesTemplateTags,
+  blankBracedVariables,
   findExecutionDirectives,
   findTopLevelCommas,
   FUNCTION_CALL_REGEX,
@@ -43,6 +46,8 @@ const {
   maskCommentSpans,
   maskNonCodeSpans,
   maskOutsideTemplateTags,
+  maskTemplateStrings,
+  mayUseTemplateTags,
   MODULE_DECLARATION_REGEX,
   namespaceBefore,
   splitSignatureParameters,
@@ -50,7 +55,7 @@ const {
 } = require("./scanner");
 const { findAdaptiveCardDiagnostics } = require("./adaptivecard");
 const { findTemplateJsonProblem } = require("./json-check");
-const { getModuleCallReferencesByName, getModuleDeclarations, getVariableIndex } = require("./document-index");
+const { callsOtherModules, createModuleLookup, getVariableIndex, listModuleNames } = require("./document-index");
 
 /**
  * The kind of function each call sigil calls, for messages and the
@@ -60,15 +65,22 @@ const { getModuleCallReferencesByName, getModuleDeclarations, getVariableIndex }
 const FUNCTION_KINDS = Object.freeze({ "$": "scalar", "@": "vector", "%": "map" });
 
 /** Namespaces, lower-cased: Inedo resolves them case-insensitively. */
-const KNOWN_NAMESPACES = new Set([...NAMESPACES].map((n) => n.toLowerCase()));
+const LOWER_NAMESPACES = new Set([...NAMESPACES].map((n) => n.toLowerCase()));
+
 /**
- * The namespaces whose operations are documented (`core` for the built-ins),
- * lower-cased. A dashed name behind any other known namespace
+ * @param {string} prefix - What stands before an operation's `::`
+ * @returns {boolean} Whether it's a namespace, or names the built-ins
+ */
+const isKnownPrefix = (prefix) => isBuiltInPrefix(prefix) || LOWER_NAMESPACES.has(prefix.toLowerCase());
+
+/**
+ * The namespaces whose operations are documented, lower-cased; the
+ * built-ins, which have none, are too. A dashed name behind any other known namespace
  * (`Kubernetes::Ensure-Thing`) isn't flagged as an unknown operation: its
  * extension's operations simply aren't documented.
  */
 const DOCUMENTED_OPERATION_NAMESPACES = new Set([...Object.values(operationDocs), ...Object.values(operationVariants).flat()]
-  .map((doc) => (doc.namespace ?? "Core").toLowerCase()));
+  .flatMap((doc) => doc.namespace?.toLowerCase() ?? []));
 
 // ============================================================
 // DIAGNOSTIC CHECKS
@@ -88,19 +100,19 @@ const DOCUMENTED_OPERATION_NAMESPACES = new Set([...Object.values(operationDocs)
  * @returns {vscode.Diagnostic | null} - Diagnostic if missing '$' found, null otherwise
  */
 function checkMissingDollar(line, lineIndex, nonVariableIdentifiers) {
-  const match = line.match(/^\s*if\s*(?:\(\s*)*([a-zA-Z][a-zA-Z0-9_]*)\s*(=|==|!=|<=|>=|<|>)/);
+  const match = line.match(/^(\s*if\s*(?:\(\s*)*)([a-zA-Z][a-zA-Z0-9_]*)\s*(?:==?|!=|<=?|>=?)/i);
 
   if (!match) return null;
 
-  const varName = match[1];
+  const [, before, varName] = match;
 
   // -- Skip known literals that don't need '$' (true, false, null)
-  if (nonVariableIdentifiers.has(varName)) {
+  if (nonVariableIdentifiers.has(varName.toLowerCase())) {
     return null;
   }
 
-  // -- Calculate exact position of variable name within the line
-  const varNameIndex = /** @type {number} */ (match.index) + match[0].indexOf(varName);
+  // Not searched for: in `if i == 1` that would find the keyword's `i`.
+  const varNameIndex = before.length;
   return lineDiagnostic(
     lineIndex, varNameIndex, varNameIndex + varName.length,
     `Missing '$' before variable: ${varName}. Use $${varName}`,
@@ -334,7 +346,7 @@ const VARIABLE_READER_OPERATION_REGEX =
   /(?<![\w-])(?:Apply-Template|BATCall|OSCall|OSExec|PSCall|PSEnsure|PSVerify|PYCall|PYEnsure|PYExec|PYVerify|SHCall|SHEnsure2|SHExec|SHVerify2)(?![\w-])|\bImportVariables\s*:/i;
 
 /** A `call` of a raft's module (`call MyRaft::Shared`), declared in another script. */
-const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/;
+const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/i;
 
 /**
  * Whether code the file doesn't contain may read its variables, so that a
@@ -349,8 +361,7 @@ const RAFT_MODULE_CALL_REGEX = /\bcall\s+[A-Za-z][\w-]*::/;
 function variablesReadElsewhere(document, text) {
   if (VARIABLE_READER_FUNCTION_REGEX.test(text) || VARIABLE_READER_OPERATION_REGEX.test(text)) return true;
   if (RAFT_MODULE_CALL_REGEX.test(text)) return true;
-  const declared = new Set(getModuleDeclarations(document).map((m) => m.name.toLowerCase()));
-  return [...getModuleCallReferencesByName(document).keys()].some((name) => !declared.has(name));
+  return callsOtherModules(document);
 }
 
 /**
@@ -417,7 +428,7 @@ function findDuplicateModuleDiagnostics(document, maskedLines) {
     const match = MODULE_DECLARATION_REGEX.exec(line);
     if (!match) return;
     const name = match[1];
-    const character = line.indexOf(name, match.index);
+    const character = match.index + match[0].length - name.length;
     const range = new vscode.Range(lineIndex, character, lineIndex, character + name.length);
     const first = firsts.get(name.toLowerCase());
     if (!first) {
@@ -577,8 +588,9 @@ function parseCallArguments(maskedText, text, open, calls = findTopLevelCommas(m
 }
 
 /**
- * What's wrong with an operation call's argument names, by its documented
- * arguments (see `operationArguments`): the named arguments that look like a
+ * What's wrong with a call's argument names, by the arguments the operation
+ * is documented with (see `operationArguments`) or the module declares: the
+ * named arguments that look like a
  * typo of a documented one (`Fomr:` for `From:`) -- only those, as an
  * operation may accept aliases the reference doesn't list -- and the
  * required arguments left out. A misspelt argument counts as its suggestion,
@@ -589,10 +601,11 @@ function parseCallArguments(maskedText, text, open, calls = findTopLevelCommas(m
  * @param {string} name
  * @param {string | null} namespace
  * @param {{ named: { name: string, start: number }[], positional: boolean }} call - From {@link parseCallArguments}
+ * @param {{ name: string, required: boolean }[] | null} [params] - A module's
+ *   parameters (default: the operation's documented arguments)
  * @returns {{ typos: { name: string, start: number, suggestion: string }[], missing: string[] } | null}
  */
-function findArgumentProblems(name, namespace, call) {
-  const params = operationArguments(name, namespace);
+function findArgumentProblems(name, namespace, call, params = operationArguments(name, namespace)) {
   if (!params) return null;
   const known = params.map((p) => p.name);
   const lowerKnown = new Set(known.map((n) => n.toLowerCase()));
@@ -638,7 +651,7 @@ function findOperationArgumentDiagnosticsFromMasked(document, maskedText, text =
   const operations = [];
   for (const match of maskedText.matchAll(OPERATION_CALL_REGEX)) {
     const [, namespace, name] = match;
-    if (!lookupOwn(operationDocs, name)) continue;
+    if (!lookupOperation(name)) continue;
     // A module call, also one in another raft (`call Jira::Create-Issue`,
     // where `Jira::` names the raft): `call` comes before the whole match.
     const callStart = /** @type {number} */ (match.index);
@@ -663,8 +676,163 @@ function findOperationArgumentDiagnosticsFromMasked(document, maskedText, text =
     const { missing } = problems;
     if (missing.length) {
       hint(start, name.length,
-        `'${name}' is missing its required argument${missing.length === 1 ? "" : "s"} ${missing.map((m) => `'${m}'`).join(", ")}.`,
+        missingArgumentMessage(`'${name}'`, missing),
         "missing-required-argument");
+    }
+  }
+  return issues;
+}
+
+/**
+ * How a missing required argument is reported, for an operation and a module.
+ *
+ * @param {string} callee - As the message shows it
+ * @param {string[]} missing
+ * @returns {string}
+ */
+function missingArgumentMessage(callee, missing) {
+  return `${callee} is missing its required argument${missing.length === 1 ? "" : "s"} ${missing.map((m) => `'${m}'`).join(", ")}.`;
+}
+
+/**
+ * A `call`, with the raft (group 1) and the module (group 2), on one line, as
+ * the module references are found (see `getModuleInfo` in document-index.js).
+ */
+const MODULE_CALL_REGEX = /(?<![$@%\w-])call[ \t]+(?:([A-Za-z][\w-]*)::)?([A-Za-z][\w-]*)/gi;
+
+/**
+ * The `call`s in `maskedText` of a module without a named raft
+ * (`call Raft::Name`), which can't be looked up in the workspace: the name
+ * and its offset, the offset of the `(` (-1 when there is none), and whether
+ * the call ends right after the name (`bare`: `call Name;`). With neither, the
+ * call is still being typed.
+ *
+ * @param {string} maskedText - Strings and comments blanked
+ * @returns {{ name: string, start: number, open: number, bare: boolean }[]}
+ */
+function findModuleCalls(maskedText) {
+  const moduleCalls = [];
+  for (const match of maskedText.matchAll(MODULE_CALL_REGEX)) {
+    const [whole, raft, name] = match;
+    const end = /** @type {number} */ (match.index) + whole.length;
+    // `call` in an unquoted argument (`Log-Information please call Bob;`).
+    if (raft || !isStatementStart(maskedText, /** @type {number} */ (match.index))) continue;
+    const next = /^\s*([(;])/.exec(maskedText.slice(end, end + 200));
+    moduleCalls.push({ name, start: end - name.length, open: next?.[1] === "(" ? end + next[0].length - 1 : -1, bare: next?.[1] === ";" });
+  }
+  return moduleCalls;
+}
+
+/**
+ * The module's name closest to `name`, when `name` looks like a typo of it.
+ * Not one that differs only in its numbers: `Deploy-Web2` next to a
+ * `Deploy-Web1` is a module of its own, not a slip.
+ *
+ * @param {string} name
+ * @param {string[]} candidates
+ * @returns {string | undefined}
+ */
+function closestModule(name, candidates) {
+  const withoutDigits = (/** @type {string} */ s) => s.toLowerCase().replace(/\d+/g, "");
+  return closestMatch(name, candidates.filter((candidate) => withoutDigits(candidate) !== withoutDigits(name)));
+}
+
+/** How many different unknown modules one check compares with all known ones. */
+const MAX_UNKNOWN_MODULES_COMPARED = 100;
+
+/**
+ * {@link closestModule} for many calls: each name is looked up once, and only
+ * the first {@link MAX_UNKNOWN_MODULES_COMPARED} at all. A script that calls
+ * more modules that aren't in the workspace has them on the server, and
+ * comparing every one with every known module would hold up the editor.
+ *
+ * @param {() => string[]} listNames - Called when the first name is looked up
+ * @returns {(name: string) => string | undefined}
+ */
+function createModuleSuggester(listNames) {
+  /** @type {Map<string, string | undefined>} */
+  const suggestions = new Map();
+  /** @type {string[] | undefined} */
+  let names;
+  return (name) => {
+    const key = name.toLowerCase();
+    if (!suggestions.has(key) && suggestions.size < MAX_UNKNOWN_MODULES_COMPARED) {
+      names ??= listNames();
+      suggestions.set(key, closestModule(name, names));
+    }
+    return suggestions.get(key);
+  };
+}
+
+/**
+ * A module's parameters as {@link findArgumentProblems} takes them.
+ *
+ * @param {import("./scanner").ModuleParameter[]} params
+ * @returns {{ name: string, required: boolean }[]}
+ */
+function moduleArguments(params) {
+  return params.map((p) => ({ name: p.name, required: !p.optional }));
+}
+
+/**
+ * The checks of a `call`:
+ * - `unknown-module`, a hint: no file declares the module, but there is one
+ *   with a similar name. Only then, and only a hint, as the module may be in a
+ *   raft that isn't in the workspace.
+ * - `missing-required-argument` and `unknown-argument`, warnings: the call
+ *   doesn't match the module's declaration, which, unlike an operation's
+ *   documentation, lists all it takes.
+ *
+ * Nothing is reported for a module of a named raft (`call Raft::Name`), one
+ * declared more than once, or, until the workspace is indexed, one of another
+ * file.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} maskedText - The document with strings and comments
+ *   blanked, offsets unchanged
+ * @param {string} text - The document's text
+ * @param {ListKnownModules} listKnownModules
+ * @returns {vscode.Diagnostic[]}
+ */
+function findModuleCallDiagnostics(document, maskedText, text, listKnownModules) {
+  /** @type {vscode.Diagnostic[]} */
+  const issues = [];
+  const moduleCalls = findModuleCalls(maskedText);
+  if (moduleCalls.length === 0) return issues;
+
+  // Asked for only when needed: the first time, this has the workspace read.
+  const known = callsOtherModules(document) ? listKnownModules() : [];
+  const calls = findTopLevelCommas(maskedText, moduleCalls.filter((c) => c.open !== -1).map((c) => c.open), OPERATION_ARGUMENT_NESTING);
+  const lookup = createModuleLookup(document, known ?? []);
+  const suggest = createModuleSuggester(() => listModuleNames(document, known ?? []));
+
+  for (const { name, start, open, bare } of moduleCalls) {
+    const modules = lookup(name);
+    if (modules.length === 0) {
+      if (!known) continue;
+      const suggestion = suggest(name);
+      if (suggestion) {
+        issues.push(offsetDiagnostic(document, start, start + name.length,
+          `No file in the workspace declares a module '${name}'. Did you mean '${suggestion}'?`,
+          vscode.DiagnosticSeverity.Hint, "unknown-module"));
+      }
+      continue;
+    }
+    const [{ params }] = modules;
+    if (modules.length > 1 || !params) continue;
+    const call = bare ? { named: [], positional: false } : calls && open !== -1 ? parseCallArguments(maskedText, text, open, calls) : null;
+    const problems = call && findArgumentProblems(name, null, call, moduleArguments(params));
+    if (!call || !problems) continue;
+    for (const argument of call.named) {
+      if (params.some((p) => p.name.toLowerCase() === argument.name.toLowerCase())) continue;
+      const typo = problems.typos.find((t) => t.start === argument.start);
+      issues.push(offsetDiagnostic(document, argument.start, argument.start + argument.name.length,
+        `Module '${name}' has no parameter '${argument.name}'.${typo ? ` Did you mean '${typo.suggestion}'?` : ""}`,
+        vscode.DiagnosticSeverity.Warning, "unknown-argument"));
+    }
+    if (problems.missing.length) {
+      issues.push(offsetDiagnostic(document, start, start + name.length, missingArgumentMessage(`The call of module '${name}'`, problems.missing),
+        vscode.DiagnosticSeverity.Warning, "missing-required-argument"));
     }
   }
   return issues;
@@ -729,6 +897,8 @@ function createUnbalancedDiagnostic(count, lastPos, openChar, closeChar, name, d
  *   version the target host supports
  */
 
+/** @typedef {import("./document-index").ListKnownModules} ListKnownModules */
+
 /**
  * Every diagnostic code this extension emits. Each one can be switched off or
  * re-ranked via the `otterscript.diagnostics.rules` setting, whose schema in
@@ -742,8 +912,13 @@ const DIAGNOSTIC_CODES = Object.freeze([
   "assignment-in-condition",
   "invalid-operator",
   "incorrect-for-usage",
+  "misplaced-global",
+  "nested-lock",
+  "break-outside-loop",
+  "orphaned-block",
   "duplicate-map-key",
   "duplicate-module",
+  "unknown-module",
   "unused-variable",
   // -- Unknown names & arity
   "unknown-scalar-function",
@@ -811,6 +986,147 @@ function applyDiagnosticRules(issues, rules) {
     if (rule !== undefined && Object.hasOwn(RULE_SEVERITIES, rule)) issue.severity = RULE_SEVERITIES[rule];
     return true;
   });
+}
+
+/**
+ * What surrounds a statement, for {@link findMisplacedStatementDiagnostics};
+ * `keyword` is what {@link blockKeyword} gives.
+ *
+ * @typedef {{ keyword: string | null, inModule: boolean, inLoop: boolean, inLock: boolean }} BlockContext
+ */
+
+/**
+ * The block each of these can only follow.
+ * @type {ReadonlyMap<string, string>}
+ */
+const CONTINUED_BLOCKS = new Map([["else", "if"], ["catch", "try"]]);
+
+/**
+ * The keyword of a block, lower-cased; `else if` counts as an `if`, since an
+ * `else` may follow it. Null when the header starts with anything else: a
+ * statement without its `;` before the keyword (`set $x = 1` above an `if`)
+ * hides which block it is.
+ *
+ * @param {string} header - The text before the block's `{`, trimmed
+ * @returns {string | null}
+ */
+function blockKeyword(header) {
+  if (!header) return "";
+  if (/^else\s+if\b/i.test(header)) return "if";
+  return /^(?:if|else|try|catch|foreach|for|with|module)\b/i.exec(header)?.[0].toLowerCase() ?? null;
+}
+
+/**
+ * Statements that Inedo's specification allows only in some places:
+ * - `misplaced-global`, an error: `global $x = 1;` after another statement
+ *   or in a block, which Otter rejects ('"global" keywords are only valid at
+ *   the beginning of a script')
+ * - `nested-lock`: a `with lock` inside another one, an error that ends the
+ *   run and that no `try` catches
+ * - `break-outside-loop`: `break;` or `continue;` with no `foreach` around
+ *   it, which only logs a warning
+ * - `orphaned-block`, an error: an `else` that doesn't follow an `if` block,
+ *   or a `catch` that doesn't follow a `try` one, which Otter rejects
+ *   ('Unexpected keyword')
+ *
+ * A module's body runs where it is called, so what surrounds its declaration
+ * says nothing about it, and a `break` in it may end the caller's loop.
+ *
+ * @param {vscode.TextDocument} document
+ * @param {string} maskedText - The document with strings and comments
+ *   blanked, offsets unchanged
+ * @param {string} text - The document's text
+ * @returns {vscode.Diagnostic[]}
+ */
+function findMisplacedStatementDiagnostics(document, maskedText, text) {
+  /** @type {vscode.Diagnostic[]} */
+  const issues = [];
+  /**
+   * @param {number} start
+   * @param {string} word - What to mark, from `start`
+   * @param {string} message
+   * @param {string} code
+   * @param {vscode.DiagnosticSeverity} [severity]
+   */
+  const report = (start, word, message, code, severity = vscode.DiagnosticSeverity.Warning) => {
+    issues.push(offsetDiagnostic(document, start, start + word.length, message, severity, code));
+  };
+
+  /** Each `with lock` block's `{`, with its `lock` directive. */
+  const locks = new Map();
+  for (const { headerEnd, directives } of findExecutionDirectives(maskedText, text).withs) {
+    const lock = directives.find((d) => d.name.toLowerCase() === "lock");
+    if (lock) locks.set(headerEnd, lock);
+  }
+
+  const code = blankBracedVariables(maskedText);
+  /** @type {BlockContext} */
+  let context = { keyword: "", inModule: false, inLoop: false, inLock: false };
+  /** @type {BlockContext[]} */
+  const outer = [];
+  // Whether a statement other than a global declaration comes before this one.
+  let hasStatement = false;
+  // The keyword of the block right before this statement: "" when another
+  // statement is, null when it isn't known (an unmatched `}`). Not used in
+  // what may be a template, as `code` may lack some of its tags.
+  const mayBeTemplate = mayUseTemplateTags(text);
+  /** @type {string | null} */
+  let previous = "";
+  let start = 0;
+  for (const { index: end, 0: symbol } of code.matchAll(/[{};]/g)) {
+    // The statement, or the block's header, that ends here.
+    const statement = code.slice(start, end);
+    const trimmed = statement.trim();
+    const wordStart = start + statement.length - statement.trimStart().length;
+    const word = /^[A-Za-z][\w-]*/.exec(trimmed)?.[0] ?? "";
+    const keyword = word.toLowerCase();
+    start = end + 1;
+
+    if (keyword === "global" && /^global\s+[$@%_]/i.test(trimmed)) {
+      if (hasStatement || outer.length > 0) {
+        report(wordStart, word,
+          "A global declaration must come before every other statement: here it's a script error, and the script doesn't run. Move it to the top, or use 'set global'.",
+          "misplaced-global", vscode.DiagnosticSeverity.Error);
+      }
+    } else if ((trimmed || symbol === "{") && keyword !== "module" && !context.inModule) {
+      hasStatement = true;
+    }
+    if (/^(?:break|continue)$/i.test(trimmed) && symbol === ";" && !context.inLoop && !context.inModule) {
+      report(wordStart, word, `'${word}' outside a 'foreach' block does nothing but log a warning.`, "break-outside-loop");
+    }
+
+    const continued = CONTINUED_BLOCKS.get(keyword);
+    if (symbol === "{" && continued && previous !== null && previous !== continued && !mayBeTemplate) {
+      report(wordStart, word, `'${word}' without ${continued === "if" ? "an" : "a"} '${continued}' block right before it.`,
+        "orphaned-block", vscode.DiagnosticSeverity.Error);
+    }
+
+    if (symbol === "{") {
+      const lock = locks.get(end);
+      if (lock && context.inLock) {
+        report(lock.nameStart, lock.name,
+          "A 'lock' block inside another one ends the run with an error. Lock only the outer block.", "nested-lock");
+      }
+      outer.push(context);
+      const block = blockKeyword(trimmed);
+      context = block === "module"
+        ? { keyword: block, inModule: true, inLoop: false, inLock: false }
+        : {
+          keyword: block,
+          inModule: context.inModule,
+          inLoop: context.inLoop || block === "foreach",
+          inLock: context.inLock || lock !== undefined,
+        };
+      previous = "";
+    } else if (symbol === "}") {
+      const parent = outer.pop();
+      previous = parent ? context.keyword : null;
+      context = parent ?? context;
+    } else if (trimmed) {
+      previous = "";
+    }
+  }
+  return issues;
 }
 
 /**
@@ -931,14 +1247,14 @@ function checkTagBody(segments, issues) {
  * tag balance (`template-unexpected-close`; `template-unclosed` is reported by
  * the caller at the end), the tag-body checks of {@link checkTagBody} once a
  * tag closes, and `template-in-expression` (a tag inside an unclosed
- * expression). Consumes the string/comment-masked line (delimiters still
- * visible); pushes onto `issues` and advances the cross-line `tagBalance` /
+ * expression). Consumes the line with its strings and the tags' comments
+ * masked (delimiters still visible); pushes onto `issues` and advances the cross-line `tagBalance` /
  * `exprState` / `tagBody`.
  *
- * @param {string} tagView - `maskNonCodeSpans` output for the raw line
+ * @param {string} tagView - `maskTemplateStrings` output for the line
  * @param {number} lineIndex
  * @param {vscode.Diagnostic[]} issues
- * @param {{ count: number, lastLine: number, lastCol: number }} tagBalance
+ * @param {{ count: number, lastLine: number, lastCol: number, escaped: number }} tagBalance
  * @param {{ depth: number }} exprState - Unclosed OtterScript-expression depth
  *   in the literal text (`$(`, `%(`, `@(`, `$Name(`), carried across lines.
  * @param {{ segments: { lineIndex: number, startCol: number, text: string }[] }} tagBody -
@@ -959,6 +1275,13 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
   for (let col = 0; col < tagView.length; col++) {
     const ch = tagView[col];
     const next = tagView[col + 1];
+
+    // An escaped tag (``<`% ... %>``) is text, and so is the `%>` that ends it.
+    if (tagBalance.count === 0 && tagView.startsWith("<`%", col)) {
+      tagBalance.escaped++;
+      col += 2;
+      continue;
+    }
 
     if (ch === "<" && next === "%") {
       if (tagBalance.count === 0 && exprState.depth > 0) {
@@ -981,7 +1304,9 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
     }
 
     if (ch === "%" && next === ">") {
-      if (tagBalance.count === 0) {
+      if (tagBalance.count === 0 && tagBalance.escaped > 0) {
+        tagBalance.escaped--;
+      } else if (tagBalance.count === 0) {
         issues.push(lineDiagnostic(
           lineIndex, col, col + 2,
           "Unexpected '%>' - no matching '<%'",
@@ -1038,7 +1363,7 @@ function checkTemplateTags(tagView, lineIndex, issues, tagBalance, exprState, ta
  *   an `if` statement
  */
 function findIfConditionEnd(line) {
-  const start = /^\s*if\b/.exec(line);
+  const start = /^\s*if\b/i.exec(line);
   if (!start) return -1;
   let depth = 0;
   for (let i = start[0].length; i < line.length; i++) {
@@ -1070,9 +1395,11 @@ function findIfConditionEnd(line) {
  * @param {vscode.TextDocument} document - Document to analyze
  * @param {vscode.DiagnosticCollection} collection - Target diagnostics collection
  * @param {DiagnosticsContext} ctx - The settings the checks read
+ * @param {ListKnownModules} [listKnownModules] - (default: no other file
+ *   declares any)
  * @returns {void}
  */
-function updateDiagnostics(document, collection, ctx) {
+function updateDiagnostics(document, collection, ctx, listKnownModules = () => []) {
   if (document.languageId !== "otterscript" || isReadOnlyView(document)) return;
 
   const file = vscode.workspace.asRelativePath(document.uri);
@@ -1080,7 +1407,7 @@ function updateDiagnostics(document, collection, ctx) {
   /** @type {vscode.Diagnostic[]} */
   let issues;
   try {
-    issues = findDocumentDiagnostics(document, ctx);
+    issues = findDocumentDiagnostics(document, ctx, listKnownModules);
   } catch (err) {
     log.error(`Diagnostics failed for ${file}; its last ones are kept:`, err);
     return;
@@ -1095,9 +1422,10 @@ function updateDiagnostics(document, collection, ctx) {
  *
  * @param {vscode.TextDocument} document - Document to analyze
  * @param {DiagnosticsContext} ctx - The settings the checks read
+ * @param {ListKnownModules} listKnownModules
  * @returns {vscode.Diagnostic[]}
  */
-function findDocumentDiagnostics(document, ctx) {
+function findDocumentDiagnostics(document, ctx, listKnownModules) {
   const text = document.getText();
 
   const { diagnosticRules, adaptiveCardMaxVersion } = ctx;
@@ -1118,8 +1446,8 @@ function findDocumentDiagnostics(document, ctx) {
   //    checks on a view where the delimiters are still visible.
   const templateAware = documentUsesTemplateTags(text);
   const tplState = createTemplateScanState();
-  const tagScanState = createCodeScanState();
-  const tagBalance = { count: 0, lastLine: -1, lastCol: -1 };
+  const tagScanState = createTemplateScanState();
+  const tagBalance = { count: 0, lastLine: -1, lastCol: -1, escaped: 0 };
   const tplExprState = { depth: 0 };
   /** @type {{ segments: { lineIndex: number, startCol: number, text: string }[] }} */
   const tagBody = { segments: [] };
@@ -1134,7 +1462,7 @@ function findDocumentDiagnostics(document, ctx) {
     const raw = lines[lineIndex];
 
     if (templateAware) {
-      checkTemplateTags(maskNonCodeSpans(raw, tagScanState), lineIndex, issues, tagBalance, tplExprState, tagBody);
+      checkTemplateTags(maskTemplateStrings(raw, tagScanState), lineIndex, issues, tagBalance, tplExprState, tagBody);
     }
 
     const line = templateAware
@@ -1151,6 +1479,10 @@ function findDocumentDiagnostics(document, ctx) {
     }
 
     // ------------------------------------------------------------
+    // A line that starts inside a call's parentheses starts with an argument
+    // or its value, not with an operation.
+    const startsInParens = symbols.some((sym) => sym.open === "(" && sym.count > 0);
+
     // Character-by-character symbol balance checks. An extra closer is
     // reported immediately; still-open symbols are reported after the loop.
     // ------------------------------------------------------------
@@ -1213,9 +1545,9 @@ function findDocumentDiagnostics(document, ctx) {
       // unknown-namespace check below already flags the real problem -- don't
       // also report the operation name as unknown.
       const qualifier = namespaceBefore(line, index);
-      if (qualifier && !KNOWN_NAMESPACES.has(qualifier.toLowerCase())) continue;
+      if (qualifier && !isKnownPrefix(qualifier)) continue;
       // A known namespace whose operations aren't documented: nothing to compare against.
-      if (qualifier && !DOCUMENTED_OPERATION_NAMESPACES.has(qualifier.toLowerCase())) continue;
+      if (qualifier && !isBuiltInPrefix(qualifier) && !DOCUMENTED_OPERATION_NAMESPACES.has(qualifier.toLowerCase())) continue;
 
       // Looked up from the index, not by a regex over the text before it,
       // which made a long line quadratic (see isStatementStart).
@@ -1224,8 +1556,8 @@ function findDocumentDiagnostics(document, ctx) {
 
       if (
         name.includes("-") &&
-        !lookupOwn(keywordDocs, name) &&
-        !lookupOwn(operationDocs, name)
+        !lookupOwn(keywordDocs, name.toLowerCase()) &&
+        !lookupOperation(name)
       ) {
         const start = match.index;
         issues.push(lineDiagnostic(
@@ -1242,14 +1574,16 @@ function findDocumentDiagnostics(document, ctx) {
     // ------------------------------------------------------------
     // Flag `Frobnicate::Do-Thing` when `Frobnicate` is not a known OtterScript
     // namespace. A missing prefix is NOT flagged -- namespaces are optional.
-    // `call Raft::Module` uses `::` for raft names, not namespaces, so skip it.
+    // Only where an operation can stand: in a value, `::` is part of a
+    // resource's or feed's name (`From: global::AzureCreds`), and after `call`
+    // it follows a raft's.
     for (const match of line.matchAll(NAMESPACE_QUALIFIER_REGEX)) {
       const token = match[2];
-      if (KNOWN_NAMESPACES.has(token.toLowerCase())) continue;
+      if (isKnownPrefix(token)) continue;
 
       const tokenStart = match.index + match[1].length;
-      const beforeToken = line.slice(0, tokenStart);
-      if (/\bcall\s+$/i.test(beforeToken)) continue; // raft-qualified module call
+      if (!isStatementStart(line, tokenStart)) continue;
+      if (startsInParens && line.slice(0, tokenStart).trim() === "") continue;
 
       issues.push(lineDiagnostic(
         lineIndex, tokenStart, tokenStart + token.length,
@@ -1264,7 +1598,8 @@ function findDocumentDiagnostics(document, ctx) {
     // ------------------------------------------------------------
     const conditionEnd = findIfConditionEnd(line);
     if (conditionEnd !== -1) {
-      // -- Detect assignment-like '=' in conditions (likely intended as '==').
+      // -- Suggest '==' for '=' in conditions: only a hint, as Otter accepts it
+      // and Inedo's own examples have it (`if $ListCount(@Servers) = 0`).
       // `line` is already a length-preserving masked version of the source line.
       // Only the condition is checked: a body on the same line
       // (`if $x { set $y = 1; }`) has real assignments.
@@ -1280,8 +1615,8 @@ function findDocumentDiagnostics(document, ctx) {
 
         issues.push(lineDiagnostic(
           lineIndex, j, j + 1,
-          "Possible assignment in condition. Did you mean '=='?",
-          vscode.DiagnosticSeverity.Warning,
+          "'=' in a condition: write '==' to make clear that it compares.",
+          vscode.DiagnosticSeverity.Hint,
           "assignment-in-condition"
         ));
       }
@@ -1340,7 +1675,7 @@ function findDocumentDiagnostics(document, ctx) {
     ));
   }
 
-  // -- Duplicate map keys and modules, argument checks, `with` directives and
+  // -- Duplicate map keys and modules, module calls, argument checks, `with` directives and
   //    `await` tokens, and (template-aware documents only) content-triggered
   //    Adaptive Card checks. Isolated in its own try/catch:
   //    these run over the whole joined document rather than per-line like
@@ -1352,7 +1687,10 @@ function findDocumentDiagnostics(document, ctx) {
     issues.push(...findArgumentCountDiagnosticsFromMasked(document, joinedMasked, text));
     issues.push(...findOperationArgumentDiagnosticsFromMasked(document, joinedMasked, text));
     issues.push(...findDuplicateModuleDiagnostics(document, maskedLines));
+    issues.push(...findModuleCallDiagnostics(document, joinedMasked, text, listKnownModules));
     issues.push(...findExecutionDirectiveDiagnostics(document, joinedMasked, text));
+    // A template takes only `if` and `foreach`, and its text isn't code.
+    if (!templateAware) issues.push(...findMisplacedStatementDiagnostics(document, joinedMasked, text));
     issues.push(...findUnusedVariableDiagnostics(document, text));
     if (templateAware) {
       // Triggered by a literal "type": "AdaptiveCard" in the literal output.
@@ -1396,11 +1734,16 @@ function linkDiagnosticCodes(issues) {
 module.exports = {
   DIAGNOSTIC_CODES,
   applyDiagnosticRules,
+  closestModule,
   checkMissingDollar,
   createUnbalancedDiagnostic,
   findDuplicateMapKeyDiagnosticsFromMasked,
   findArgumentProblems,
+  findModuleCalls,
   getDiagnosticCode,
+  hasArgumentText,
+  moduleArguments,
+  OPERATION_ARGUMENT_NESTING,
   parseCallArguments,
   updateDiagnostics,
 };

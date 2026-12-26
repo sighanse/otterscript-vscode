@@ -9,8 +9,8 @@ read it before changing code.
 
 A VS Code extension for Inedo's OtterScript (ProGet, Otter, BuildMaster):
 syntax highlighting, completion, hover, signature help, inlay hints,
-diagnostics with quick fixes, and navigation. Plain JavaScript (CommonJS)
-type-checked from JSDoc, bundled by esbuild (`scripts/build.js`) twice:
+diagnostics with quick fixes, formatting, and navigation. Plain JavaScript
+(CommonJS) type-checked from JSDoc, bundled by esbuild (`scripts/build.js`) twice:
 `dist/extension.js` for the desktop and `dist/web/extension.js` for VS Code
 for the Web (vscode.dev, github.dev).
 
@@ -77,14 +77,24 @@ for the Web (vscode.dev, github.dev).
 
 ## OtterScript facts the code relies on
 
-- Variable, module and argument names are compared case-insensitively.
+- Keywords, literals (`True`) and variable, module, argument and operation
+  names are compared case-insensitively (`If`, `log-information`).
 - A namespace is the `[ScriptNamespace]` an Inedo extension declares
   (`src/namespaces.js`); `null` means a built-in, optionally written
-  `Core::Name`. `InedoCore::` is not a namespace; BuildMaster's own `DB`,
-  `Packages` and `System` are.
+  `Core::Name`. `InedoCore::` is an extension's name, not a namespace, but Otter
+  accepts it the same way (`hasPrefix`). BuildMaster's own `DB`, `Packages` and
+  `System` are namespaces.
 - Same-named operations of different namespaces (`DotNet::Build`,
   `DevEnv::Build`) are separate entries: look them up with
   `lookupOperation(name, namespace)`.
+- The escape character is the backtick, so `"C:\Temp\"` is a whole string. A
+  backslash escapes a quote only in a template's literal text, which is often
+  JSON (`closesProseString`). An apostrophe after a letter is text, in code too.
+- Tested in Otter: a `global` declaration after another statement and an `else`
+  without its `if` are script errors. `=` in an `if` condition, `else if`,
+  `If` and the same argument given twice are accepted.
+- The grammar colors only lowercase keywords, on purpose: `If`, `Set` and
+  `Call` start ordinary sentences in a template's text.
 - An operation's output argument is written `Name => $variable`.
 - Quick fixes: a fix is preferred (so **Fix All** applies it) only when it
   isn't a guess, such as when only the casing differs.
@@ -92,12 +102,44 @@ for the Web (vscode.dev, github.dev).
   generator keeps each page's path from Inedo's reference archives; never
   build these URLs from names, which don't match the pages
   (`DotNet::Build` is `dotnet/dotnet-build`).
+- A `call` is checked against the module's declaration in the workspace. A
+  module may also live only on the server, so one that isn't found is no
+  problem in itself (`unknown-module` needs a similar name), and neither is
+  anything while the workspace index is still being built (`listKnownModules`
+  returns `null`).
+- The formatter corrects indentation only. It leaves alone lines that start
+  inside a string, text templates and scripts with unmatched brackets.
 - Not yet known (open questions to ProGet): whether a module reads its
   caller's variables. `unused-variable` therefore checks nothing in a file
   that calls a module declared elsewhere, reads variables by name or runs
   other code that can read them.
 - A text template's `<% %>` tag can write anything, so the JSON check
   (`src/json-check.js`) reports nothing right after one.
+
+## Bugs that keep coming back
+
+Reviews keep finding these. Check a change against them before committing it:
+
+- **A template mistaken for a script.** `documentUsesTemplateTags` misses a
+  template whose tags all follow a `#` or `//` or are in quotes, when its text
+  looks like a script (a line ends with `;`). A check may live with that;
+  anything that edits the text must not, as it would change what the template
+  writes: ask `mayUseTemplateTags`.
+- **Work repeated for every match.** A scan of the document, a list of all
+  modules or a comparison with every name, inside a loop over calls or
+  variables, takes seconds on a long file. Build a `Map` once
+  (`createModuleLookup`), and limit how many names are compared
+  (`createModuleSuggester`). Test it with `assertLinearTime`; Sanity measures
+  coverage, which can make a tight loop over 20 times slower than here.
+- **Old text from disk.** A file open in the editor may have unsaved changes,
+  and the file watcher reports a save late: the open document's text wins
+  (`indexModuleFile`).
+- **Names matched too narrowly.** Module and argument names may hold `-` and
+  `_`: `[A-Za-z][\w-]*`. The same name is matched in several places
+  (diagnostics, quick fixes, completion): change them together.
+- **Only the tidy layout tested.** Also try the call or bracket split over
+  lines, a string or comment after an opening bracket, a quote or apostrophe
+  that nothing closes, and the same argument twice.
 
 ## Pull requests and reviews
 

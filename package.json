@@ -1,7 +1,7 @@
 {
   "name": "otterscript-vscode",
   "displayName": "OtterScript Language Extension",
-  "description": "OtterScript language support: syntax highlighting, IntelliSense (hover, completion, signature help), diagnostics with quick fixes, navigation, and snippets.",
+  "description": "OtterScript language support: syntax highlighting, IntelliSense (hover, completion, signature help), diagnostics with quick fixes, formatting, navigation, and snippets.",
   "publisher": "sighanse",
   "author": {
     "name": "Sigurd Hansen",
@@ -20,7 +20,7 @@
   "qna": "https://github.com/sighanse/otterscript-vscode/discussions",
   "markdown": "github",
   "license": "MIT",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "icon": "images/logo.png",
   "engines": {
     "vscode": "^1.85.0"
@@ -57,7 +57,8 @@
   "categories": [
     "Programming Languages",
     "Snippets",
-    "Linters"
+    "Linters",
+    "Formatters"
   ],
   "keywords": [
     "otterscript",
@@ -134,6 +135,11 @@
           "default": true,
           "description": "List the modules declared in .otter/.oscript files in 'Go to Symbol in Workspace' (Ctrl+T). Cross-file Go to Definition, Rename and Find References work either way."
         },
+        "otterscript.formatting.enable": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable Format Document and Format Selection, which correct a script's indentation. They leave text templates (`<% %>`) and scripts whose brackets don't match as they are. To format on save, turn on `#editor.formatOnSave#`."
+        },
         "otterscript.inlayHints.parameterNames": {
           "type": "boolean",
           "default": true,
@@ -192,7 +198,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "`=` used in a condition where `==` was probably meant."
+              "markdownDescription": "`=` used in a condition, where `==` is clearer (a hint)."
             },
             "invalid-operator": {
               "type": "string",
@@ -227,6 +233,17 @@
               ],
               "markdownDescription": "A `module` whose name another module in the same file already has."
             },
+            "unknown-module": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`call` of a module that no `.otter` or `.oscript` file in the workspace declares, when one has a similar name. A hint by default: the module may be in a raft that isn't in the workspace."
+            },
             "unused-variable": {
               "type": "string",
               "enum": [
@@ -237,6 +254,50 @@
                 "hint"
               ],
               "markdownDescription": "A variable the file assigns but never reads (a faded hint). Not checked in a file that reads variables by name, runs other code that can read them, or calls a module declared elsewhere."
+            },
+            "misplaced-global": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`global $x = 1;` after another statement or inside a block. It is a script error: the script doesn't run."
+            },
+            "nested-lock": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "A `with lock` block inside another one. OtterScript ends the run with an error that `try` doesn't catch."
+            },
+            "break-outside-loop": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "`break;` or `continue;` with no `foreach` around it, which only logs a warning. Not reported in a module, as its call may be in a loop."
+            },
+            "orphaned-block": {
+              "type": "string",
+              "enum": [
+                "off",
+                "error",
+                "warning",
+                "information",
+                "hint"
+              ],
+              "markdownDescription": "An `else` that doesn't follow an `if` block, or a `catch` that doesn't follow a `try` block. It is a script error, often from a missing or misplaced `}` before it."
             },
             "duplicate-map-key": {
               "type": "string",
@@ -324,7 +385,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "An operation call without one of its required arguments, such as `Copy-Files` without `To`. A hint by default: an operation may accept argument names Inedo's reference doesn't list."
+              "markdownDescription": "An operation call without one of its required arguments, such as `Copy-Files` without `To`. A hint by default: an operation may accept argument names Inedo's reference doesn't list. For a module call, a parameter without a default value, as a warning."
             },
             "unknown-argument": {
               "type": "string",
@@ -335,7 +396,7 @@
                 "information",
                 "hint"
               ],
-              "markdownDescription": "An operation argument name that looks like a typo of a documented one, such as `Fomr:` in `Copy-Files`. A hint by default: an operation may accept argument names Inedo's reference doesn't list."
+              "markdownDescription": "An operation argument name that looks like a typo of a documented one, such as `Fomr:` in `Copy-Files`. A hint by default: an operation may accept argument names Inedo's reference doesn't list. For a module call, any argument the module doesn't declare, as a warning."
             },
             "unknown-with-directive": {
               "type": "string",

@@ -64,8 +64,10 @@ describe("diagnostics", () => {
   it("publishes the documented number of diagnostics for the sample files", async () => {
     // Same counts as test/unit/fixtures.test.js, but through VS Code itself.
     for (const [file, expected] of [
-      ["sample.otter", 19],
+      ["sample.otter", 22],
       ["sample-valid.otter", 0],
+      ["sample-docs.otter", 0],
+      ["sample-docs-template.otter", 0],
       ["sample-template.otter", 13],
       ["sample-template-valid.otter", 0],
       ["sample-card-version.otter", 5],
@@ -292,5 +294,37 @@ describe("quick fixes", () => {
     await vscode.workspace.applyEdit(fix.edit);
     assert.equal(document.lineAt(2).text, '  "text": $ToJson($title)');
     assert.equal((await refreshDiagnostics(document)).length, 0);
+  });
+
+  it("checks calls of another file's module, with a fix for each problem", async () => {
+    const document = await openContent("call Geret(name: a);\ncall Greet(nmae: a);\ncall Greet;\n");
+    // They come once the workspace's modules have been read.
+    const found = await waitFor(() => {
+      const diagnostics = otterDiagnostics(document);
+      return diagnostics.length >= 3 && diagnostics;
+    }, "the module-call diagnostics");
+    assert.deepEqual(found.map(codeOf).sort(), ["missing-required-argument", "unknown-argument", "unknown-module"]);
+    for (const [code, title] of [["unknown-module", "Change to 'Greet'"], ["unknown-argument", "Change to 'name'"], ["missing-required-argument", "name"]]) {
+      const titles = (await quickFixes(document, /** @type {vscode.Diagnostic} */ (found.find((d) => codeOf(d) === code)))).map((a) => a.title);
+      assert.ok(titles.some((t) => t.includes(title)), `${code}: ${titles.join(", ")}`);
+    }
+  });
+
+  it("creates a module that doesn't exist from a call of it", async () => {
+    const document = await openContent("Log-Information a;\n\ncall NoSuchThing(name: a, Result => $r);\n");
+    const range = new vscode.Range(positionOf(document, "NoSuchThing"), positionOf(document, "NoSuchThing"));
+    // Offered once the workspace's modules have been read.
+    const action = await waitFor(async () => {
+      /** @type {vscode.CodeAction[]} */
+      const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", document.uri, range);
+      return actions.find((a) => a.title === "Create module 'NoSuchThing'");
+    }, "the action");
+    assert.ok(action.edit);
+    await vscode.workspace.applyEdit(action.edit);
+    assert.equal(document.getText().replace(/\r\n/g, "\n"),
+      "Log-Information a;\n\nmodule NoSuchThing<$name, out $Result>\n{\n    \n}\n\ncall NoSuchThing(name: a, Result => $r);\n");
+    const { active, isEmpty } = /** @type {vscode.TextEditor} */ (vscode.window.activeTextEditor).selection;
+    assert.deepEqual([active.line, active.character, isEmpty], [4, 4, true], "the cursor is in the module's body");
+    assert.deepEqual((await refreshDiagnostics(document)).filter((d) => codeOf(d) !== "unused-variable"), []);
   });
 });

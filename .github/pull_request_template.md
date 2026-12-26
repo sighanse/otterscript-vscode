@@ -11,6 +11,7 @@
 - [ ] Signature help
 - [ ] Snippets
 - [ ] Diagnostics
+- [ ] Formatting
 - [ ] Navigation (definition / references / symbols)
 - [ ] Language data (`src/language-data.js`)
 - [ ] Tests

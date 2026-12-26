@@ -13,6 +13,7 @@
 
 const vscode = require("vscode");
 const { EXECUTION_DIRECTIVES, keywordDocs, mapFunctionDocs, operationDocs, operationForms, scalarFunctionDocs, syntaxDocs, variableDocs, vectorFunctionDocs } = require("../language-data");
+const { hasPrefix } = require("../namespaces");
 const {
   buildCompletionItem,
   buildSigilCompletionItems,
@@ -186,7 +187,6 @@ function parseOperationPrefix(prefix) {
  */
 function operationItems(typed, namespaceTyped, product, range) {
   const lowerTyped = typed.toLowerCase();
-  const lowerNamespaceTyped = namespaceTyped.toLowerCase();
   // Replace only the name after any "::". VS Code treats "::" as a word
   // boundary, so extending the range back over the namespace would make VS
   // Code filter the items out. Instead, when a "Namespace::" is typed, that
@@ -210,8 +210,8 @@ function operationItems(typed, namespaceTyped, product, range) {
       // Behind a typed "Namespace::", only that namespace's operations: a
       // core or other-namespace one there is invalid ("ProGet::Log-Information").
       // An operation with no namespace (`null`) is a built-in, which the
-      // optional `Core::` prefix names.
-      if (namespaceTyped && (doc.namespace ?? "Core").toLowerCase() !== lowerNamespaceTyped) return;
+      // optional `Core::` prefix names (or `InedoCore::`).
+      if (namespaceTyped && !hasPrefix(doc, namespaceTyped)) return;
       // A variant is offered with its namespace, which tells it apart.
       const qualifier = i > 0 && !namespaceTyped ? `${doc.namespace ?? "Core"}::` : "";
       const snippetText = `${qualifier}${doc.snippet ?? `${name} "\${0}";`}`;
@@ -329,9 +329,9 @@ function executionDirectiveContext(maskedPrefix) {
   // A braced variable's braces (`async=${token}`) aren't a block's.
   const text = blankBracedVariables(maskedPrefix);
   const statement = text.slice(Math.max(text.lastIndexOf("{"), text.lastIndexOf(";"), text.lastIndexOf("}")) + 1);
-  const awaitMatch = /^\s*await\s+([A-Za-z][A-Za-z0-9]*)?$/.exec(statement);
+  const awaitMatch = /^\s*await\s+([A-Za-z][A-Za-z0-9]*)?$/i.exec(statement);
   if (awaitMatch) return { kind: "await", typed: awaitMatch[1] ?? "" };
-  const withMatch = /^\s*with\s([\s\S]*)$/.exec(statement);
+  const withMatch = /^\s*with\s([\s\S]*)$/i.exec(statement);
   if (!withMatch) return null;
 
   const segments = withMatch[1].split(",");

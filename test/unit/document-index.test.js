@@ -81,6 +81,14 @@ describe("getModuleDeclarations", () => {
   });
 });
 
+describe("modules of a text template", () => {
+  it("are found in its tags, not in the text it writes", () => {
+    const doc = makeDoc(["It's a list:", "module Prose is text, and so is call Prose", "<%", "module Real", "{", "}", "call Real;", "%>", "Don't <% call Other; %>"].join("\n"));
+    assert.deepEqual(getModuleDeclarations(doc).map((d) => [d.name, d.range.start.line]), [["Real", 3]]);
+    assert.deepEqual([...getModuleCallReferencesByName(doc).keys()], ["real", "other"]);
+  });
+});
+
 // ============================================================
 // findModuleDeclarationRange
 // ============================================================
@@ -135,6 +143,16 @@ describe("findModuleReferences", () => {
 // ============================================================
 // getModuleCallReferencesByName
 // ============================================================
+
+describe("a module whose name is part of the keyword before it", () => {
+  it("is found at its name, so rename leaves the keyword alone", () => {
+    const doc = makeDoc("module mod { }\ncall mod;\nmodule a { }\ncall a;\ncall R::a;");
+    const starts = (/** @type {string} */ name) =>
+      findModuleReferences(doc, name, true).map(({ range }) => `${range.start.line}:${range.start.character}`).sort();
+    assert.deepEqual(starts("mod"), ["0:7", "1:5"]);
+    assert.deepEqual(starts("a"), ["2:7", "3:5", "4:8"]);
+  });
+});
 
 describe("getModuleCallReferencesByName", () => {
   it("returns all call references grouped by name (case-insensitively)", () => {

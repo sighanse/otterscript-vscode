@@ -433,19 +433,19 @@
           "patterns": [
             {
               "name": "constant.character.escape.otterscript",
-              "match": "\\\\."
+              "match": "`.|\\\\\\\\|\\\\\"(?=.*\")"
             },
             { "include": "#nested-expressions" }
           ]
         },
         {
           "name": "string.quoted.single.otterscript",
-          "begin": "'",
+          "begin": "(?<![\\p{L}\\p{N}])'(?!(?<=[)>]')s\\b)",
           "end": "'",
           "patterns": [
             {
               "name": "constant.character.escape.otterscript",
-              "match": "\\\\."
+              "match": "`.|\\\\\\\\|\\\\'(?=.*')"
             },
             { "include": "#nested-expressions" }
           ]

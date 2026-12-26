@@ -1,0 +1,10 @@
+New vulnerabilities in $FeedName
+
+<% foreach %p in @AffectedPackages { %>
+  * $(%p.Name) $(%p.Version): it's affected (see https://proget.example.com/packages#$(%p.Name))
+<% } %>
+<% if $ListCount(@AffectedPackages) == 0 { %>
+Nobody's packages are affected; a 5" screen shows this too.
+<% } else { %>
+Write <`% foreach %> to show a tag as text.
+<% } %>

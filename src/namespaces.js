@@ -17,9 +17,10 @@
  * A `DocEntry.namespace` is either `null` (no `[ScriptNamespace]` on the class
  * or its assembly — the common case; such constructs are `Core::` built-ins and
  * are shown without a namespace) or one of the tokens below. NOTE: an extension's
- * name is not a namespace — e.g. the InedoCore extension declares only
- * `Files`, `HTTP`, `Network`, `ProGet`, `UPack`, `Otter`; there is no
- * `InedoCore::` prefix.
+ * name is not a namespace, and isn't listed here — the InedoCore extension
+ * declares only `Files`, `HTTP`, `Network`, `ProGet`, `UPack`, `Otter`. Its
+ * name can be written before an operation all the same: see
+ * {@link isBuiltInPrefix}.
  *
  * Also `DB`, `Packages` and `System`, which no public source declares but
  * BuildMaster's generated operation reference shows on its own,
@@ -82,4 +83,35 @@ const NAMESPACES = Object.freeze(
   ])
 );
 
-module.exports = { NAMESPACES };
+/**
+ * The prefixes, lower-cased, of operations that declare no namespace: `Core`,
+ * and the name of the extension most of them come from, which Inedo's
+ * documentation writes (`InedoCore::Exec`, `InedoCore::Send-Email`) and Otter
+ * accepts.
+ *
+ * @type {ReadonlySet<string>}
+ */
+const BUILT_IN_PREFIXES = new Set(["core", "inedocore"]);
+
+/**
+ * Whether a prefix names the operations that declare no namespace.
+ *
+ * @param {string} prefix - What stands before `::`, in any casing
+ * @returns {boolean}
+ */
+function isBuiltInPrefix(prefix) {
+  return BUILT_IN_PREFIXES.has(prefix.toLowerCase());
+}
+
+/**
+ * Whether an operation can be written behind a prefix.
+ *
+ * @param {{ namespace: string | null }} doc
+ * @param {string} prefix - What stands before `::`, in any casing
+ * @returns {boolean}
+ */
+function hasPrefix(doc, prefix) {
+  return doc.namespace === null ? isBuiltInPrefix(prefix) : doc.namespace.toLowerCase() === prefix.toLowerCase();
+}
+
+module.exports = { NAMESPACES, hasPrefix, isBuiltInPrefix };

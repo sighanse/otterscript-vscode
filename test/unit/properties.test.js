@@ -28,7 +28,7 @@ const stub = require("../vscode-stub");
 const { makeDocument } = require("./fake-document");
 const { assertLinearTime } = require("./timing");
 const { captureRegistrations } = require("./fake-workspace");
-const { createCodeScanState, createTemplateScanState, maskComments, maskNonCodeSpans, maskOutsideTemplateTags, maskTemplateTagContents } = require("../../src/scanner.js");
+const { createCodeScanState, createTemplateScanState, maskComments, maskNonCodeSpans, maskOutsideTemplateTags, maskTemplateStrings, maskTemplateTagContents } = require("../../src/scanner.js");
 const { updateDiagnostics } = require("../../src/diagnostics.js");
 const { registerCodeActions } = require("../../src/providers/code-actions.js");
 const { activate } = require("../../src/extension.js");
@@ -243,11 +243,13 @@ describe("the scanner, on any text", () => {
       const comments = createCodeScanState();
       const outside = createTemplateScanState();
       const inside = createTemplateScanState();
+      const strings = createTemplateScanState();
       for (const line of text.split("\n")) {
         assert.equal(maskNonCodeSpans(line, code).length, line.length, "maskNonCodeSpans");
         assert.equal(maskComments(line, comments).length, line.length, "maskComments");
         assert.equal(maskOutsideTemplateTags(line, outside).length, line.length, "maskOutsideTemplateTags");
         assert.equal(maskTemplateTagContents(line, inside).length, line.length, "maskTemplateTagContents");
+        assert.equal(maskTemplateStrings(line, strings).length, line.length, "maskTemplateStrings");
       }
     }), RUN);
   });
@@ -271,8 +273,12 @@ describe("the document-wide providers, on any text", () => {
       const document = makeDocument(text);
       const diagnostics = diagnose(document);
       for (const d of diagnostics) assertRangeInDocument(document, d.range, `diagnostic ${d.code?.value}`);
-      for (const action of fixes.quickFixes.provideCodeActions(document, undefined, { diagnostics })) {
-        if (action.edit) assertEditsInDocument(document, action.edit, `quick fix "${action.title}"`);
+      // The cursor on every call, for the action that goes by it.
+      const cursors = [0, ...[...text.matchAll(/\bcall\s+(?=\w)/g)].map((m) => m.index + m[0].length)];
+      for (const position of cursors.map((offset) => document.positionAt(offset))) {
+        for (const action of fixes.quickFixes.provideCodeActions(document, new stub.Range(position, position), { diagnostics })) {
+          if (action.edit) assertEditsInDocument(document, action.edit, `quick fix "${action.title}"`);
+        }
       }
     }), RUN);
   });
@@ -308,6 +314,36 @@ describe("the document-wide providers, on any text", () => {
       for (const lens of providers.CodeLensProvider[0].provideCodeLenses(document)) assertRangeInDocument(document, lens.range, "code lens");
       const whole = new stub.Range(new stub.Position(0, 0), document.positionAt(text.length));
       for (const hint of providers.InlayHintsProvider[0].provideInlayHints(document, whole)) assertInDocument(document, hint.position, "inlay hint");
+    }), RUN);
+  });
+});
+
+describe("Format Document, on any text", () => {
+  it("changes only the spaces lines start with, not in strings, and nothing the second time", () => {
+    /** @param {any} document */
+    const format = (document) => {
+      const edits = providers.DocumentFormattingEditProvider[0].provideDocumentFormattingEdits(document, { tabSize: 4, insertSpaces: true });
+      for (const { range } of edits) assertRangeInDocument(document, range, "formatting");
+      return applyEdit(document, { entries: () => [[document.uri, edits]] });
+    };
+    /**
+     * Every line without its indentation, but as written when it starts in a string.
+     *
+     * @param {string} text
+     * @returns {string[]}
+     */
+    const content = (text) => {
+      const state = createCodeScanState();
+      return text.split("\n").map((line) => {
+        const inString = state.inString || state.swimDelimiter !== null;
+        maskNonCodeSpans(line, state);
+        return inString ? line : line.trimStart();
+      });
+    };
+    fc.assert(fc.property(otterText, (text) => {
+      const formatted = format(makeDocument(text));
+      assert.deepEqual(content(formatted), content(text));
+      assert.equal(format(makeDocument(formatted)), formatted);
     }), RUN);
   });
 });

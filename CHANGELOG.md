@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.9.0] - 2026-12-26
+
+### Added
+
+- Calls of modules declared in the workspace are checked: a missing argument for a parameter without a default (`missing-required-argument`), an argument the module doesn't declare (`unknown-argument`), and a module name that looks like a typo (`unknown-module`, a hint)
+- **Create module** quick fix on a `call` of a module that no file in the workspace declares. It adds the module above the call, with the call's arguments as parameters
+- New errors for scripts that Otter rejects: a `global` declaration after another statement (`misplaced-global`), and an `else` without its `if` or a `catch` without its `try` (`orphaned-block`)
+- New warnings for a `with lock` block inside another one, which ends the run with an error (`nested-lock`), and for `break` or `continue` outside a loop (`break-outside-loop`)
+- Format Document and Format Selection correct a script's indentation. Text templates (`<% %>`) and scripts whose brackets don't match aren't formatted. **If you have `editor.formatOnSave` on, your scripts are now formatted on save**; turn that off with `otterscript.formatting.enable`
+
+### Changed
+
+- `assignment-in-condition` is a hint instead of a warning, as Otter accepts `=` in a condition
+
+### Fixed
+
+- Operation names, keywords, `true`, `false` and `null` are recognized in any casing: `log-information` is no longer reported as unknown, and a script with `If` or `Module` gets the same checks, outline, navigation and hover. Only lowercase keywords are colored
+- In `if i == 1`, the quick fix added the `$` to `if` instead of `i`, and renaming a module `a` also changed the `a` in `call`
+- `InedoCore::` before an operation, such as `InedoCore::Exec`, is no longer reported as an unknown namespace
+- A resource or feed name in a value, such as `From: global::AzureCreds`, is no longer reported as an unknown namespace
+- A string that ends in a backslash, such as `"C:\Temp\"`, no longer gives a false `unbalanced-symbol` error or hides mistakes in the lines after it
+- An apostrophe in unquoted text, such as `Arguments: it's fine`, no longer starts a string
+- Argument names are suggested in calls of a module with an underscore in its name, such as `call Deploy_App(`
+- Reindent Lines, pasted lines and new lines follow a script's brackets. A closing `}` moves back out, and the arguments of a call over several lines are indented
+- Text templates:
+  - An apostrophe in the text (`It's`), a URL or a `#` heading no longer hides the `<% %>` tags after it
+  - A template whose tags all follow a `#` or `//`, or are all in quotes (`<a href="<% $Url %>">`), is no longer checked as a script, which gave false "Unclosed" errors
+  - An escaped tag (``<`% ... %>``) no longer gives an "Unexpected '%>'" error
+  - The words `module` and `call` in a sentence are no longer taken for code
+
 ## [0.8.0] - 2026-12-23
 
 ### Added
@@ -211,9 +241,9 @@
 - Added `$Coalesce`, `$PadLeft`, `$PadRight`, `$TrimStart`, `$TrimEnd`, `GetVariableValue`, and `$IsVariableDefined` scalar functions to the language data.
 - Added `@FilesOnDisk`, `@AcquiredServers`, `@AllEnvironments`, `@AllRoles`, `@AllServers`, `@ServersInEnvironment`, `@ServersInRole`, and `@ServersInRoleAndEnvironment` vector functions/variables to the language data.
 
-### Changed
+### Fixed
 
-Fix missing highlight for: `Ensure-Package`, `Install-Package`, `Push-PackageFile`, and `Query-Package`
+- Added missing syntax highlighting for `Ensure-Package`, `Install-Package`, `Push-PackageFile`, and `Query-Package`
 
 ## [0.2.4] - 2026-07-08
 
@@ -221,7 +251,7 @@ Adds new language coverage and editor folding support, plus documentation update
 
 ### Added
 
-- Added `Install-Package`, `Ensure-Package`, `Query-Package`, and `Push-PackageFile` operation to the language data.
+- Added `Install-Package`, `Ensure-Package`, `Query-Package`, and `Push-PackageFile` operations to the language data.
 - Added `SecureCredentialProperty` and `SecureResourceProperty` functions to the language data.
 - Added folding range support for OtterScript blocks via a dedicated folding range provider.
 
@@ -259,7 +289,6 @@ Adds new language coverage and editor folding support, plus documentation update
 - Added language data and documentation for `Apply-Template`.
 - Added warning for assignment-like `=` in `if` conditions with a quick-fix to replace `=` with `==`.
 - Added warning diagnostics for duplicate keys in map expressions.
-- Added duplicate map key diagnostics entry
 
 ### Fixed
 
@@ -284,37 +313,37 @@ Adds new language coverage and editor folding support, plus documentation update
 
 ### Changed
 
-- Move source code to src/
-- Rename `docs.js` to `language-data.js`
-- Improve logging consistency and startup information
+- Moved the source code to `src/`
+- Renamed `docs.js` to `language-data.js`
+- Improved logging consistency and startup information
 
 ### Fixed
 
-- Reliability issues in completions and diagnostics
-- Incorrect variable position detection in diagnostics
-- Minor bugs, formatting, and documentation issues
+- Fixed reliability issues in completion and diagnostics
+- Fixed incorrect variable positions in diagnostics
+- Fixed minor bugs, formatting and documentation issues
 
 ## [0.2.0] - 2026-04-21
 
 ### Added
 
-- Quick‑fix code actions for selected diagnostics
-  - Insert missing $ prefix for variables.
-  - Replace invalid boolean operators
-  - These fixes are user‑initiated via the editor lightbulb and operate only on the precise diagnostic range.
+- Quick-fix code actions for selected diagnostics
+  - Insert a missing `$` before a variable.
+  - Replace invalid boolean operators.
+  - These fixes are user-initiated via the editor lightbulb and operate only on the precise diagnostic range.
 - Editor folding using `#region` / `#endregion` directives (editor-only)
-- Go‑to‑definition support for document‑local module calls.
-  - When the cursor is on a module name in call ModuleName(...), navigation (F12 / Ctrl+Click) jumps to the corresponding module ModuleName definition within the same document.
-  - This feature performs a best‑effort textual search and does not resolve cross‑file or imported modules.
+- Go-to-definition support for document-local module calls.
+  - When the cursor is on a module name in `call ModuleName(...)`, navigation (F12 / Ctrl+Click) jumps to the corresponding `module ModuleName` definition within the same document.
+  - This feature performs a best-effort textual search and does not resolve cross-file or imported modules.
 - Completion trigger and hover documentation for map expressions using the `%` sigil.
 - Syntax highlighting for built-in operations
 - Centralized logger with consistent prefix
 
 ### Fixed
 
-- Correctly skip multi‑line block comments when counting braces, preventing:
+- Correctly skip multi-line block comments when counting braces, preventing:
   - Braces inside comments from being counted as code.
-  - Code following a closing */ from being skipped during validation.
+  - Code following a closing `*/` from being skipped during validation.
 
 ### Changed
 

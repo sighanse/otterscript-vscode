@@ -142,6 +142,27 @@ class Diagnostic {
 /** Mirrors `vscode.FoldingRangeKind`. */
 const FoldingRangeKind = Object.freeze({ Comment: 1, Imports: 2, Region: 3 });
 
+/** Mirrors `vscode.TextEdit`, as far as the formatter uses it. */
+class TextEdit {
+  /**
+   * @param {Range} range
+   * @param {string} newText
+   */
+  constructor(range, newText) {
+    this.range = range;
+    this.newText = newText;
+  }
+
+  /**
+   * @param {Range} range
+   * @param {string} newText
+   * @returns {TextEdit}
+   */
+  static replace(range, newText) {
+    return new TextEdit(range, newText);
+  }
+}
+
 class FoldingRange {
   /**
    * @param {number} start
@@ -325,6 +346,17 @@ class WorkspaceEdit {
    */
   insert(uri, position, newText) {
     this.edits.push(["insert", uri, position, newText]);
+  }
+
+  /**
+   * Only snippet edits, all the code sets this way.
+   *
+   * @param {unknown} uri
+   * @param {SnippetTextEdit[]} edits
+   */
+  set(uri, edits) {
+    this.edits = this.edits.filter(([, other]) => String(other) !== String(uri));
+    for (const { range, snippet } of edits) this.edits.push(["snippet", uri, range, snippet.value]);
   }
 
   /**
@@ -631,6 +663,27 @@ class SnippetString {
   }
 }
 
+/** Mirrors `vscode.SnippetTextEdit`. */
+class SnippetTextEdit {
+  /**
+   * @param {Range} range
+   * @param {SnippetString} snippet
+   */
+  constructor(range, snippet) {
+    this.range = range;
+    this.snippet = snippet;
+  }
+
+  /**
+   * @param {Position} position
+   * @param {SnippetString} snippet
+   * @returns {SnippetTextEdit}
+   */
+  static insert(position, snippet) {
+    return new SnippetTextEdit(new Range(position, position), snippet);
+  }
+}
+
 const vscode = {
   Position,
   Range,
@@ -640,6 +693,7 @@ const vscode = {
   DiagnosticTag,
   FoldingRange,
   FoldingRangeKind,
+  TextEdit,
   Location,
   MarkdownString,
   Hover,
@@ -648,6 +702,7 @@ const vscode = {
   CompletionTriggerKind,
   CompletionItemTag: Object.freeze({ Deprecated: 1 }),
   SnippetString,
+  SnippetTextEdit,
   CodeAction,
   CodeActionKind,
   WorkspaceEdit,
@@ -674,6 +729,8 @@ const vscode = {
     registerDocumentHighlightProvider: recordProvider("DocumentHighlightProvider"),
     registerDocumentSymbolProvider: recordProvider("DocumentSymbolProvider"),
     registerCodeLensProvider: recordProvider("CodeLensProvider"),
+    registerDocumentFormattingEditProvider: recordProvider("DocumentFormattingEditProvider"),
+    registerDocumentRangeFormattingEditProvider: recordProvider("DocumentRangeFormattingEditProvider"),
     registerFoldingRangeProvider: recordProvider("FoldingRangeProvider"),
     registerWorkspaceSymbolProvider: recordProvider("WorkspaceSymbolProvider"),
     registerCodeActionsProvider: recordProvider("CodeActionsProvider"),

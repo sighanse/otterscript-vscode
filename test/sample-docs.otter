@@ -1,0 +1,106 @@
+###############################################################################
+# SAMPLE-DOCS.OTTER
+#
+# The ways of writing OtterScript that Inedo's documentation shows but a tidy
+# script seldom uses: unquoted text, paths, resource names, output arguments
+# split over lines. MUST produce zero diagnostics, like sample-valid.otter.
+# Add to it whatever turns out to be valid and was reported as a problem.
+###############################################################################
+
+module Publish-Site<$SiteName, $Port = 80, out $Url>
+{
+    set $Url = http://$SiteName.example.com:$Port/;
+}
+
+global $Environment = Production;
+global @Sites = @(Accounts, Billing, "Customer portal");
+
+# Prepare the servers
+# The first comment line is the block's name in the log
+for server web-01
+{
+    with retry=2, timeout=60, lock=!deploy
+    {
+        Ensure-Directory "C:\Sites\";
+        Copy-Files
+        (
+            From: "C:\Drop\Accounts\",
+            To: 'D:\Sites\Accounts\',
+            Include: @(**.config, *.dll)
+        );
+    }
+}
+
+# Operation names in any casing, and the extension's name before one
+log-information "Deployment started.";
+InedoCore::Exec
+(
+    FileName: az.exe,
+    Arguments: login
+);
+
+# Names of resources and feeds aren't operation namespaces
+ProGet::Install-Package
+(
+    From: global::InternalProGet,
+    Name: Accounts,
+    To: $PathCombine($WorkingDirectory, Accounts)
+);
+
+# Text needs no quotes, and may hold them
+Exec
+(
+    FileName: robocopy.exe,
+    Arguments: it's here /e # a comment
+);
+Log-Information Don't panic: an "implicit" string, 50% done, mail ops@example.com;
+Log-Information "A quote can be escaped: `"$Environment`", and so can `$Environment";
+
+IIS::Ensure-Site Accounts
+(
+    AppPool: AccountsAppPool,
+    Path: C:\Sites\Accounts,
+    # any host name, on every address
+    Binding: *:1000:
+);
+
+foreach $site in @Sites
+{
+    if $site == Billing
+    {
+        continue;
+    }
+    call Publish-Site
+    (
+        SiteName: $site,
+        Url => $siteUrl
+    );
+    Log-Debug $siteUrl;
+}
+
+set %limits = %(Memory: 512, Threads: @(1, 2, 3));
+set %limits[Memory] = 1024;
+Log-Information Uses $(%limits.Memory) MB;
+
+set $script = >==8>
+Write-Host "This isn't closed, and (neither is this
+>==8>;
+PSCall $script;
+
+foreach server in @ServersInRole(web)
+{
+    with async=background
+    {
+        PSExec >> Write-Host 'a long one' >>;
+    }
+}
+await background;
+
+try
+{
+    throw Can't reach $Environment;
+}
+catch
+{
+    force normal;
+}

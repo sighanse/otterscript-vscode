@@ -83,13 +83,25 @@ describe("manual-review fixtures", () => {
   it("sample.otter is NOT template-aware and flags exactly its documented tally", () => {
     const source = fs.readFileSync(path.join(__dirname, "..", "sample.otter"), "utf8");
     assert.equal(documentUsesTemplateTags(source), false);
-    assert.equal(diagnoseFixture("sample.otter").length, 19);
+    assert.equal(diagnoseFixture("sample.otter").length, 22);
   });
 
   it("sample-valid.otter is NOT template-aware and stays clean", () => {
     const source = fs.readFileSync(path.join(__dirname, "..", "sample-valid.otter"), "utf8");
     assert.equal(documentUsesTemplateTags(source), false);
     assert.deepEqual(diagnoseFixture("sample-valid.otter"), []);
+  });
+
+  it("sample-docs.otter, the layouts Inedo's documentation shows, stays clean", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "sample-docs.otter"), "utf8");
+    assert.equal(documentUsesTemplateTags(source), false);
+    assert.deepEqual(diagnoseFixture("sample-docs.otter"), []);
+  });
+
+  it("sample-docs-template.otter IS template-aware and stays clean", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "sample-docs-template.otter"), "utf8");
+    assert.equal(documentUsesTemplateTags(source), true);
+    assert.deepEqual(diagnoseFixture("sample-docs-template.otter"), []);
   });
 
   it("sample-template.otter IS template-aware and flags exactly its documented tally", () => {

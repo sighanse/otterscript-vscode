@@ -104,7 +104,11 @@ describe("generated Inedo reference, merged into language-data", () => {
     assert.equal(data.lookupOperation("Build", "dotnet")?.namespace, "DotNet", "namespaces ignore case");
     assert.equal(data.lookupOperation("Ensure-Release", "Core")?.namespace, null, "Core:: names the built-in");
     assert.equal(data.lookupOperation("Copy-Files", "Files"), data.operationDocs["Copy-Files"]);
+    assert.equal(data.lookupOperation("Exec", "InedoCore"), data.operationDocs["Exec"], "the extension's name, too");
+    assert.equal(data.lookupOperation("Copy-Files", "InedoCore"), undefined, "it is in Files");
+    assert.equal(data.lookupOperation("log-information"), data.operationDocs["Log-Information"], "names ignore case");
     assert.equal(data.lookupOperation("Frobnicate"), undefined);
+    assert.equal(data.lookupOperation("constructor"), undefined);
     // A namespace none of its forms has: some other extension's operation.
     assert.equal(data.lookupOperation("Copy-Files", "Kubernetes"), undefined);
     assert.equal(data.operationArguments("Copy-Files", "Kubernetes"), undefined);

@@ -231,6 +231,50 @@ describe("module index", () => {
     assert.ok(!disk.reads.includes("git:/a.otter"), "another view of a file isn't read");
   });
 
+  it("listKnownModules starts building the index, then lists it at once, with the parameters", async () => {
+    disk = useWorkspace({ files: { "file:///a.otter": "module A<$One, $Two = 2> {\n}" } });
+    const { index } = register();
+    let changes = 0;
+    index.onModulesChanged(() => { changes++; });
+    assert.equal(index.listKnownModules(), null);
+    await index.listModules();
+    await settle();
+    assert.equal(changes, 1, "told once it's built");
+    const [a] = index.listKnownModules() ?? [];
+    assert.deepEqual([a.name, a.params?.map((p) => [p.name, p.optional])], ["A", [["One", false], ["Two", true]]]);
+  });
+
+  it("tells when a module's name or parameters change, not when it moves", async () => {
+    disk = useWorkspace({ files: { "file:///a.otter": "module A {\n}" } });
+    const { index } = register();
+    let changes = 0;
+    index.setModuleIndexEntry(uri("file:///b.otter"), "module B {\n}");
+    index.onModulesChanged(() => { changes++; });
+    await index.listModules();
+    const after = (/** @type {() => void} */ change) => { changes = 0; change(); return changes; };
+    const a = uri("file:///a.otter");
+    assert.equal(after(() => index.setModuleIndexEntry(a, "\n\nmodule A {\n}")), 0, "moved");
+    assert.equal(after(() => index.setModuleIndexEntry(a, "module A<$x> {\n}")), 1, "a parameter");
+    assert.equal(after(() => index.setModuleIndexEntry(a, "module A2<$x> {\n}")), 1, "a new name");
+    assert.equal(after(() => index.removeModuleIndexEntry(a)), 1, "gone");
+    assert.equal(after(() => index.removeModuleIndexEntry(a)), 0, "already gone");
+  });
+
+  it("keeps an open file's live modules when the watcher reports its save", async (t) => {
+    disk.restore();
+    disk = useWorkspace({
+      files: { "file:///a.otter": "module A<$Name> {\n}" },
+      open: [makeDocument("module A<$Title> {\n}", { uri: "file:///a.otter" })],
+    });
+    const { index, watcher } = register();
+    await index.listModules();
+    fakeTimers(t);
+    watcher.fire("change", uri("file:///a.otter"));
+    /** @type {any} */ (t.mock.timers).tick(1000);
+    await settle();
+    assert.deepEqual(index.listKnownModules()?.[0].params?.map((p) => p.name), ["Title"]);
+  });
+
   it("listFiles lists the files on disk and the open OtterScript documents, once each", async () => {
     disk.restore();
     disk = useWorkspace({

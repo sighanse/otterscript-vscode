@@ -22,6 +22,7 @@ const { updateDiagnostics } = require("../../src/diagnostics.js");
 const {
   createAssignmentInConditionFix,
   createAwaitTokenFix,
+  createDeclareModuleAction,
   createDirectiveValueFix,
   createForToForeachFix,
   createInvalidOperatorFix,
@@ -31,6 +32,7 @@ const {
   createUnknownArgumentFix,
   createUnknownDirectiveFix,
   createUnknownFunctionFix,
+  createUnknownModuleFix,
   createUnknownNamespaceFix,
   createUnknownOperationFix,
   nearestNamespace,
@@ -330,11 +332,14 @@ const describeEdits = (edit) => edit.edits.map((/** @type {any} */ [op, , where,
   return `${range.start.line}:${range.start.character}-${range.end.character} ${text}`;
 });
 
+/** Where the cursor is when only the diagnostics matter. */
+const DOC_START = new stub.Range(0, 0, 0, 0);
+
 describe("quick fixes (lightbulb)", () => {
   it("offers each diagnostic's fix, which re-checks the file once applied", () => {
     const { quickFixes } = registerFixes();
     const doc = makeDoc("if x == 5 {\n}\nif $a & $b {\n}");
-    const actions = quickFixes.provideCodeActions(doc, undefined, { diagnostics: diagnose(doc) });
+    const actions = quickFixes.provideCodeActions(doc, DOC_START, { diagnostics: diagnose(doc) });
     const fixes = actions.filter((/** @type {any} */ a) => a.edit);
     assert.deepEqual(fixes.map((/** @type {any} */ a) => a.title), ["Insert missing '$'", "Replace '&' with '&&'"]);
     assert.deepEqual(fixes[0].command, { command: "otterscript.refreshDiagnostics", title: "Refresh OtterScript diagnostics", arguments: [doc.uri] });
@@ -344,7 +349,7 @@ describe("quick fixes (lightbulb)", () => {
     const { quickFixes } = registerFixes();
     const doc = makeDoc("if x == 5 {\n}\nif y == 6 {\n}\nLog-Informaton hi;");
     const diagnostics = diagnose(doc);
-    const titles = () => quickFixes.provideCodeActions(doc, undefined, { diagnostics }).map((/** @type {any} */ a) => a.title);
+    const titles = () => quickFixes.provideCodeActions(doc, DOC_START, { diagnostics }).map((/** @type {any} */ a) => a.title);
     assert.deepEqual(titles(), [
       "Insert missing '$'",
       "Insert missing '$'",
@@ -354,7 +359,7 @@ describe("quick fixes (lightbulb)", () => {
     ]);
     stubProperty(t, stub.workspace, "workspaceFolders", [{}]);
     assert.equal(titles().at(-1), "Turn off 'unknown-operation' diagnostics in workspace settings");
-    const [turnOff] = quickFixes.provideCodeActions(doc, undefined, { diagnostics }).filter((/** @type {any} */ a) => !a.edit);
+    const [turnOff] = quickFixes.provideCodeActions(doc, DOC_START, { diagnostics }).filter((/** @type {any} */ a) => !a.edit);
     assert.deepEqual(turnOff.command.arguments, ["missing-dollar"]);
     assert.deepEqual(turnOff.diagnostics, [diagnostics[0]]);
   });
@@ -363,7 +368,7 @@ describe("quick fixes (lightbulb)", () => {
     const { quickFixes } = registerFixes();
     const fixTitles = (/** @type {string} */ text) => {
       const doc = makeDoc(text);
-      return quickFixes.provideCodeActions(doc, undefined, { diagnostics: diagnose(doc) })
+      return quickFixes.provideCodeActions(doc, DOC_START, { diagnostics: diagnose(doc) })
         .filter((/** @type {any} */ a) => a.edit).map((/** @type {any} */ a) => a.title);
     };
     assert.deepEqual(fixTitles("set %m = %MapAd(%m, k, v);"), ["Change to '%MapAdd'"]);
@@ -384,7 +389,7 @@ describe("quick fixes (lightbulb)", () => {
     const jsonFixes = (body) => {
       const doc = makeDoc(`<% set $x = 1; %>\n${body}`);
       const diagnostics = diagnose(doc).filter((d) => d.code.value === "template-json-syntax");
-      return quickFixes.provideCodeActions(doc, undefined, { diagnostics })
+      return quickFixes.provideCodeActions(doc, DOC_START, { diagnostics })
         .filter((/** @type {any} */ a) => a.edit)
         .map((/** @type {any} */ a) => ({ title: a.title, preferred: a.isPreferred, edits: describeEdits(a.edit) }));
     };
@@ -400,7 +405,7 @@ describe("quick fixes (lightbulb)", () => {
     const before = makeDoc('<% set $x = 1; %>\n{ "a": 1, }');
     const [diagnostic] = diagnose(before).filter((d) => d.code.value === "template-json-syntax");
     const after = makeDoc('<% set $x = 1; %>\n{ "a": 1 }');
-    const actions = quickFixes.provideCodeActions(after, undefined, { diagnostics: [diagnostic] });
+    const actions = quickFixes.provideCodeActions(after, DOC_START, { diagnostics: [diagnostic] });
     assert.deepEqual(actions.filter((/** @type {any} */ a) => a.edit), []);
   });
 
@@ -416,7 +421,7 @@ describe("quick fixes (lightbulb)", () => {
       Object.assign(new stub.Diagnostic(range, "operator"), { source: "OtterScript", code: "invalid-operator" }),
     ];
     assert.deepEqual(
-      quickFixes.provideCodeActions(doc, undefined, { diagnostics }).map((/** @type {any} */ a) => a.title),
+      quickFixes.provideCodeActions(doc, DOC_START, { diagnostics }).map((/** @type {any} */ a) => a.title),
       ["Turn off 'invalid-operator' diagnostics in user settings"]
     );
   });
@@ -555,6 +560,145 @@ describe("refreshing diagnostics", () => {
   });
 });
 
+describe("createDeclareModuleAction", () => {
+  /**
+   * `source` (with the cursor at its `|`) after the action, or null when it
+   * isn't offered.
+   *
+   * @param {string} source
+   * @param {any[] | null} [modules] - The workspace's
+   * @returns {string | null}
+   */
+  const created = (source, modules = []) => {
+    const offset = source.indexOf("|");
+    const text = source.replaceAll("|", "");
+    const document = makeDocument(text);
+    if (text.includes("\r\n")) Object.assign(document, { eol: stub.EndOfLine.CRLF });
+    const action = createDeclareModuleAction(document, document.positionAt(offset), () => modules);
+    if (!action) return null;
+    assert.equal(action.isPreferred, false);
+    const [[op, , { start }, snippet]] = /** @type {any} */ (action.edit).edits;
+    assert.equal(op, "snippet");
+    assert.match(snippet, /\{\r?\n\t\$0\r?\n\}/, "the cursor goes in the module's body");
+    // What it inserts: without the cursor's line, and with the escaped characters.
+    const inserted = snippet.replace(/\t\$0\r?\n/, "").replace(/\\([\\$}])/g, "$1");
+    assert.doesNotMatch(snippet.replace(/\\[\\$}]/g, "").replace("$0", ""), /\$/, "a '$' that isn't escaped is a snippet variable");
+    const at = document.offsetAt(start);
+    return text.slice(0, at) + inserted + text.slice(at);
+  };
+  /** @param {string} call - With its cursor; returns the module's first line */
+  const header = (call) => created(call)?.split("\n")[0];
+
+  it("declares the module above the call", () => {
+    assert.equal(created("call Dep|loy;"), "module Deploy\n{\n}\n\ncall Deploy;");
+    assert.equal(created("call Deploy|\r\n(\r\n);\r\n"), "module Deploy\r\n{\r\n}\r\n\r\ncall Deploy\r\n(\r\n);\r\n");
+  });
+
+  it("makes the arguments parameters", () => {
+    assert.equal(header('call |A(Server: "a, b", Tags: @(1, 2), Map: %(a: 1), Result => $r, All => @list);'),
+      "module A<$Server, @Tags, %Map, out $Result, out @All>");
+    assert.equal(header('call |A($path, "x", @list, $f(1), $PATH, Path: 1);'), "module A<$Argument1, $Argument2, @list, $Argument4, $Argument5, $Path>");
+    assert.equal(header("call |A(X: 1, /* none */);"), "module A<$X>");
+    assert.equal(header("call |A();"), "module A");
+  });
+
+  it("makes a parameter of each positional argument, also of a variable passed twice", () => {
+    assert.equal(header('call |A($a, $a, "x");'), "module A<$a, $Argument2, $Argument3>");
+    assert.equal(header("call |A(1, Argument1: 2, 3);"), "module A<$Argument2, $Argument1, $Argument3>");
+  });
+
+  it("isn't offered in a template that isn't recognized as one", () => {
+    assert.equal(created("# <% $x %>\ncall B|;"), null);
+  });
+
+  it("makes a module the call has no problem with", () => {
+    const result = created("call |A(Server: a, @(1), Result => $r);\nLog-Information $r;");
+    assert.deepEqual(diagnose(makeDocument(/** @type {string} */ (result))).map((d) => d.message), []);
+  });
+
+  it("goes above the top-level statement the call is in, and its comment", () => {
+    const start = "Log-Information a;\n\n";
+    const rest = "# Why\nif $x == 1\n{\n    Foo;\n}\nelse\n{\n    call B|;\n}\n";
+    assert.equal(created(start + rest), `${start}module B\n{\n}\n\n${rest.replaceAll("|", "")}`);
+    assert.equal(created("module A\n{\n    call B|;\n}\n"), "module B\n{\n}\n\nmodule A\n{\n    call B;\n}\n");
+    assert.equal(created("set $a = @(1,\n    2);\nset $b\n    = 1; call B|;"), "set $a = @(1,\n    2);\nmodule B\n{\n}\n\nset $b\n    = 1; call B;".replace("2);\nmodule", "2);\n\nmodule"));
+  });
+
+  it("keeps the script's first comment first, and apart from the module", () => {
+    assert.equal(created("##AH:UseTextMode\ncall B|;"), "##AH:UseTextMode\n\nmodule B\n{\n}\n\ncall B;");
+    assert.equal(created("Foo;\n#endregion\ncall B|;"), "Foo;\n#endregion\n\nmodule B\n{\n}\n\ncall B;");
+  });
+
+  it("isn't offered for a module that exists or may exist, or where there's no finished call", () => {
+    const elsewhere = { name: "deploy", params: [], uri: { toString: () => "file:///lib.otter" }, range: null };
+    assert.equal(created("call Deploy|;", [elsewhere]), null, "in another file");
+    assert.equal(created("call Deploy|;", null), null, "not indexed yet");
+    for (const source of [
+      "module B\n{\n}\ncall b|;",
+      "module B|\n{\n}",
+      "call Raft::B|;",
+      "call B|",
+      "call B|(X: 1",
+      "Log-Information please call B|;",
+      "# call B|;",
+      "call B; F|oo;",
+      "<% call B|; %>",
+    ]) assert.equal(created(source), null, source);
+  });
+
+  it("is in the lightbulb, but not in Fix All", () => {
+    const { quickFixes, fixAll } = registerFixes();
+    const doc = makeDoc("call Deploy;");
+    const [action] = quickFixes.provideCodeActions(doc, new stub.Range(0, 6, 0, 6), { diagnostics: [] });
+    assert.equal(action.title, "Create module 'Deploy'");
+    assert.equal(action.command.command, "otterscript.refreshDiagnostics");
+    assert.deepEqual(fixAll.provideCodeActions(doc, undefined, { diagnostics: [], only: stub.CodeActionKind.SourceFixAll }), []);
+  });
+});
+
+describe("quick fixes for module calls", () => {
+  const DEPLOY = "module Deploy<$Server, $Port, $Mode = 1>\n{\n}\n";
+  /**
+   * The text after the first fix for the first diagnostic with `code`, or null.
+   *
+   * @param {(document: any, diagnostic: any, modules?: any[]) => any} factory
+   * @param {string} code
+   * @param {string} source
+   * @returns {string | null}
+   */
+  const fixed = (factory, code, source) => {
+    const document = makeDocument(source);
+    const diagnostic = diagnose(document).find((d) => d.code.value === code);
+    assert.ok(diagnostic, `no ${code}`);
+    const fix = factory(document, diagnostic);
+    if (!fix) return null;
+    assert.equal(fix.isPreferred, false, "a guess, or values to fill in");
+    let text = source;
+    for (const [op, , where, newText] of [...fix.edit.edits].reverse()) {
+      const range = op === "insert" ? { start: where, end: where } : where;
+      text = text.slice(0, document.offsetAt(range.start)) + newText + text.slice(document.offsetAt(range.end));
+    }
+    return text.slice(DEPLOY.length);
+  };
+
+  it("corrects a module's name and an argument's", () => {
+    assert.equal(fixed(createUnknownModuleFix, "unknown-module", `${DEPLOY}call Deplyo(Server: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Sever: a, Port: 1);`), "call Deploy(Server: a, Port: 1);");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${DEPLOY}call Deploy(Server: a, Port: 1, Colour: 2);`), null);
+  });
+
+  it("corrects an argument of a module with an underscore in its name", () => {
+    const module = DEPLOY.replace("Deploy", "Dep_oy");
+    assert.equal(fixed(createUnknownArgumentFix, "unknown-argument", `${module}call Dep_oy(Sever: a, Port: 1);`), "call Dep_oy(Server: a, Port: 1);");
+  });
+
+  it("adds the missing arguments, with parentheses when the call has none", () => {
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy;`), "call Deploy(Server: , Port: );");
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy();`), "call Deploy(Server: , Port: );");
+    assert.equal(fixed(createMissingArgumentFix, "missing-required-argument", `${DEPLOY}call Deploy\n(\n    Server: a\n);`), "call Deploy\n(\n    Server: a,\n    Port: \n);");
+  });
+});
+
 describe("with directive and await fixes", () => {
   /**
    * The fix offered for the first diagnostic of `code` in `text`, by the
@@ -603,7 +747,7 @@ describe("with directive and await fixes", () => {
   it("offers each fix in the lightbulb, and Fix All applies none of them", async () => {
     const doc = makeDoc("with retyr=3, executionPolicy=onchnage {\n}\nwith async=build {\n}\nawait biuld;");
     const { quickFixes, fixAll } = registerFixes();
-    const titles = quickFixes.provideCodeActions(doc, undefined, { diagnostics: diagnose(doc) }).map((/** @type {any} */ a) => a.title);
+    const titles = quickFixes.provideCodeActions(doc, DOC_START, { diagnostics: diagnose(doc) }).map((/** @type {any} */ a) => a.title);
     assert.deepEqual(titles.filter((/** @type {string} */ t) => t.startsWith("Change")), ["Change to 'retry'", "Change to 'onChange'", "Change to 'build'"]);
     assert.deepEqual(fixAll.provideCodeActions(doc, undefined, { diagnostics: [], only: stub.CodeActionKind.SourceFixAll }), []);
   });
