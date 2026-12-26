@@ -9,7 +9,8 @@ on:
   # Branch protection is one of the checks.
   branch_protection_rule:
   schedule:
-    - cron: '0 6 * * 1'   # Weekly, Monday
+    # Weekly, Monday (UTC); not on the hour, when GitHub is busiest.
+    - cron: '36 7 * * 1'
   push:
     branches:
       - main

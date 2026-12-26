@@ -2,7 +2,8 @@ name: Security Scan
 
 on:
   schedule:
-    - cron: '0 6 * * 1'   # Weekly Monday scan
+    # Weekly, Monday (UTC); not on the hour, when GitHub is busiest.
+    - cron: '36 7 * * 1'
   workflow_dispatch:
   push:
     branches:
@@ -39,7 +40,14 @@ jobs:
       - name: Run Trivy filesystem scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
+        env:
+          # Every npm package here is a dev dependency, which Trivy leaves out
+          # by default; the action has no input for it.
+          TRIVY_INCLUDE_DEV_DEPS: 'true'
         with:
+          # Newer than the action's own default. Dependabot doesn't raise this
+          # version; do it by hand now and then.
+          version: v0.77.0
           scan-type: fs
           scan-ref: '.'
           ignore-unfixed: false

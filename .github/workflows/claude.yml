@@ -104,12 +104,14 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           additional_permissions: |
             actions: read
-          # No co-author trailer from Claude Code itself (CLAUDE.md: no AI
-          # attribution; the Sanity workflow checks the commits too).
+          # No attribution from Claude Code itself (CLAUDE.md: preferably none;
+          # the Sanity workflow checks the commits too).
           settings: |
-            { "includeCoAuthoredBy": false }
+            { "attribution": { "commit": "", "pr": "", "sessionUrl": false } }
           # The commands Claude may run besides its file and git tools: the
-          # checks, the generators, and reading the pull request.
+          # checks, the generators, and reading the pull request. `npm ci` is
+          # for a pull request that changes the dependencies: the step above
+          # installed the default branch's.
           claude_args: >-
             --max-turns 60
-            --allowedTools "Bash(npm run check),Bash(npm test),Bash(npm run lint:fix),Bash(npm run update:grammar),Bash(node scripts/update-inedo-reference.js),Bash(node scripts/update-adaptivecard-data.js),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh api repos/sighanse/otterscript-vscode/pulls:*)"
+            --allowedTools "Bash(npm ci --ignore-scripts),Bash(npm run check),Bash(npm test),Bash(npm run lint:fix),Bash(npm run update:grammar),Bash(node scripts/update-inedo-reference.js),Bash(node scripts/update-adaptivecard-data.js),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh api repos/sighanse/otterscript-vscode/pulls:*)"
