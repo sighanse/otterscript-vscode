@@ -43,6 +43,23 @@ jobs:
           node-version-file: .nvmrc
           cache: 'npm'
 
+      # Both stores skip a version they already have without an error, so a
+      # forgotten version bump would look like a release. The GitHub release is
+      # made last: a run that failed before it can still be run again.
+      - name: Refuse a version that is already released
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if error=$(gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" 2>&1); then
+            echo "::error::v$version is already released. Raise the version in package.json (CONTRIBUTING.md, Releasing)"
+            exit 1
+          elif [[ "$error" != *"HTTP 404"* ]]; then
+            echo "::error::Can't tell whether v$version is already released: $error"
+            exit 1
+          fi
+
       # Without the packages' install scripts, which nothing here needs
       # (esbuild, @vscode/vsce-sign and keytar have them; checking and
       # packaging work without).

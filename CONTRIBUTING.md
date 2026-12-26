@@ -236,8 +236,9 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    second job publishes that package to the Visual Studio Marketplace and
    Open VSX, then tags the commit `v<version>` and creates a GitHub release
    with the package attached and the version's CHANGELOG section as its notes.
-   A run that failed half-way can be run again: versions already published
-   are skipped.
+   A run that failed half-way can be run again: a store that already has the
+   version is skipped. Once the GitHub release exists, the workflow refuses the
+   version, as `version` in `package.json` wasn't raised.
 
    For now the Marketplace is published to by hand: while the `release`
    environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` variables aren't set,
