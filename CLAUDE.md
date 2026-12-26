@@ -50,7 +50,8 @@ for the Web (vscode.dev, github.dev).
   `src/adaptivecard-data.js` and the name lists in
   `syntaxes/otterscript.tmLanguage.json`. Change their source and regenerate
   (see CONTRIBUTING.md).
-- **Don't bump the version, tag or publish** unless asked.
+- **Don't bump the version, tag or publish** unless asked. Merging a version
+  bump to `main` starts a release (`publish.yml`).
 - **zizmor's version is pinned twice**: `.github/workflows/actionlint.yml` and
   `.pre-commit-config.yaml`. Raise both together; `build.test.js` checks they
   agree.
