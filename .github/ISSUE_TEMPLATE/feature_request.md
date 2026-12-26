@@ -6,22 +6,22 @@ labels: enhancement
 ---
 
 ## Summary
-<!--- A clear, concise description of the feature or improvement -->
+<!-- The feature or improvement, in short -->
 
 ## Problem / motivation
-<!--- What are you trying to do? What is awkward or missing today? -->
+<!-- What are you trying to do? What is awkward or missing today? -->
 
 ## Proposed solution
-<!--- What would you like to happen? -->
+<!-- What would you like to happen? -->
 
-### Area
-<!--- E.g. grammar, completion, hover, signature help, diagnostics, snippets, navigation -->
+## Area
+<!-- E.g. grammar, completion, hover, signature help, diagnostics, snippets, navigation -->
 
 ## Alternatives considered
-<!--- Other approaches you thought about, and why they fall short -->
+<!-- Other solutions you thought about -->
 
 ## Additional context
-<!--- Screenshots, links to Inedo docs, related issues, etc. -->
+<!-- Screenshots, links to Inedo docs, related issues, etc. -->
 
 ## Sample OtterScript (if applicable)
 
