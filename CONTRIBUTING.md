@@ -125,8 +125,9 @@ Every change in behavior comes with tests:
   must hold for any text: no crash, ranges inside the document, no
   completion suggested twice, Fix All adding no errors, time linear in the
   length, and no JSON problem reported in valid JSON a template writes. A
-  failure prints the smallest input it found. The seed is
-  fixed. To try others:
+  failure prints the smallest input it found. The seed is fixed, except in the
+  weekly **Fuzz** workflow, which opens an issue when a new seed finds a
+  failure. To try others:
   `FC_SEED=<n> FC_RUNS=<n> node --test test/unit/properties.test.js`
 - For a bug fix, write the test first and see it fail for the reason
   reported, then fix the code.
@@ -256,9 +257,9 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
       `AZURE_TENANT_ID` variables (not secrets) of the `release` environment.
    4. Optionally, check the sign-in locally after `az login` as that app:
       `npx vsce verify-pat --azure-credential sighanse`.
-4. Check the release package's build provenance (see
-   [SECURITY.md](SECURITY.md)):
-   `gh attestation verify otterscript-vscode-<version>.vsix --repo sighanse/otterscript-vscode`.
+4. Check that the run's last job, `verify`, passed: it downloads the package
+   from the GitHub release and checks its contents and its build provenance
+   (see [SECURITY.md](SECURITY.md)).
 
 ## Questions
 

@@ -147,6 +147,8 @@ jobs:
             ${{ steps.package.outputs.vsix }}
             release-notes.md
           if-no-files-found: error
+          # Long enough to upload it to the Marketplace by hand.
+          retention-days: 14
 
   publish:
     needs: build
@@ -339,3 +341,54 @@ jobs:
               line "GitHub release" "$RELEASE" "See the log for the step that failed, then run the workflow again. Don't make the release by hand: it can't get the .vsix afterwards."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # What users get: the file on the published release, downloaded again. Too
+  # late to stop the release, but it can't be a release without its package,
+  # or with another file than the one built here, without anyone noticing.
+  verify:
+    needs: [ build, publish ]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      VSIX: ${{ needs.build.outputs.vsix }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Download the released package
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+
+      # Built by this workflow, from this commit.
+      - name: Verify its attestation
+        run: |
+          gh attestation verify "$VSIX" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml" --source-digest "$GITHUB_SHA"
+
+      # Needs no npm packages.
+      - name: Check its contents
+        run: node scripts/check-vsix.js "$VSIX"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [ "$RESULT" = "success" ]; then
+            echo "✅ The package on the GitHub release is the one built here" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ **The package on the GitHub release is missing or wrong.** See the log. A published release can't be changed: fix the cause and release a new version." >> "$GITHUB_STEP_SUMMARY"
+          fi
