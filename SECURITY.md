@@ -2,15 +2,14 @@
 
 ## Supported Versions
 
-This project is under active development.
-Only the latest published version of the extension is supported for security fixes.
+Only the latest published version gets security fixes.
 
 ## Verifying a Release
 
 From version 0.7.0, each release package (`.vsix`) has a signed build
 provenance attestation: a record, signed through GitHub, that the file was
-built by this repository's publish workflow from the tagged commit. To check
-a package, downloaded from the GitHub release, with the
+built by this repository's publish workflow from the tagged commit. Download
+the package from the GitHub release and check it with the
 [GitHub CLI](https://cli.github.com):
 
 ```sh
@@ -19,32 +18,27 @@ gh attestation verify otterscript-vscode-<version>.vsix --repo sighanse/otterscr
 
 ## Reporting a Vulnerability
 
-If you believe you have discovered a **security vulnerability** in this extension:
+Report it privately: open the repository's
+[Security tab](https://github.com/sighanse/otterscript-vscode/security) and
+choose **Report a vulnerability**. Please don't disclose it publicly before
+it's fixed.
 
-- Please use **GitHub’s Private Vulnerability Reporting** feature (via the **Security** tab).
-- Do **not** disclose security issues publicly until they have been reviewed and addressed.
+Include:
 
-Please include:
-
-- A clear description of the issue
-- Steps to reproduce the problem (if applicable)
-- Any relevant configuration or environment details
-
-We will respond as quickly as reasonably possible and work to address verified issues.
+- What the issue is
+- Steps to reproduce it
+- Your VS Code version, extension version and any relevant settings
 
 ## Scope
 
-This extension:
+The extension runs in VS Code's extension host. It doesn't run your scripts,
+send data anywhere or make network requests of its own.
 
-- Runs entirely within the VS Code extension host
-- Does not execute user‑provided scripts
-- Does not transmit data externally on its own
-- Does not access network resources, credentials, or system APIs beyond those provided by VS Code
-
-Security reports should focus on issues such as:
+Examples of what to report:
 
 - Unintended execution of code
 - Data exposure or leakage
 - Privilege escalation within the VS Code environment
 
-General bugs, feature requests, and usability issues should be reported using standard GitHub issues.
+Report other bugs and ideas as normal
+[issues](https://github.com/sighanse/otterscript-vscode/issues).

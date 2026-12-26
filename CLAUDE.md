@@ -77,8 +77,8 @@ for the Web (vscode.dev, github.dev).
 
 ## OtterScript facts the code relies on
 
-- Variable, module, argument and operation names are compared
-  case-insensitively (`log-information`).
+- Keywords, literals (`True`) and variable, module, argument and operation
+  names are compared case-insensitively (`If`, `log-information`).
 - A namespace is the `[ScriptNamespace]` an Inedo extension declares
   (`src/namespaces.js`); `null` means a built-in, optionally written
   `Core::Name`. `InedoCore::` is an extension's name, not a namespace, but Otter
@@ -92,7 +92,7 @@ for the Web (vscode.dev, github.dev).
   JSON (`closesProseString`). An apostrophe after a letter is text, in code too.
 - Tested in Otter: a `global` declaration after another statement and an `else`
   without its `if` are script errors. `=` in an `if` condition, `else if`,
-  keywords in any casing (`If`) and the same argument given twice are accepted.
+  `If` and the same argument given twice are accepted.
 - The grammar colors only lowercase keywords, on purpose: `If`, `Set` and
   `Call` start ordinary sentences in a template's text.
 - An operation's output argument is written `Name => $variable`.

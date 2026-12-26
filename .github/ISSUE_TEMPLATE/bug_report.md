@@ -6,33 +6,32 @@ labels: bug
 ---
 
 ## Description
-<!--- Provide a detailed description of the issue -->
+<!-- What is the problem? -->
 
 ## Reproduction steps
-<!--- Provide a link to a live example, or an unambiguous set of steps to -->
-<!--- reproduce this bug. Include code to reproduce, if relevant -->
+<!-- What to do to see the problem. Put any script below, under Sample OtterScript -->
 1.
 2.
 3.
 
-### Area
-<!---  E.g. grammar, completion, hover, snippets, diagnostics, formatting -->
+## Area
+<!-- E.g. grammar, completion, hover, snippets, diagnostics, formatting -->
 
 ## Expected behavior
-<!--- Tell us what should happen -->
+<!-- What should happen? -->
 
 ## Actual behavior
-<!--- Tell us what happens instead of the expected behavior -->
+<!-- What happens instead? -->
 
 ## VS Code version
-<!--- Tell us the VS Code version -->
+<!-- Help → About. Say so if you use VS Code for the Web -->
 
 ## Extension version
-<!--- Tell us the extension version -->
+<!-- Shown on the extension's page in the Extensions view -->
 
 ## Log (if applicable)
-<!--- View → Output, pick "OtterScript", set the level to Debug with the -->
-<!--- gear, make the problem happen again, and paste what the log shows -->
+<!-- View → Output, pick "OtterScript", set the level to Debug with the -->
+<!-- gear, make the problem happen again, and paste what the log shows -->
 
 ```text
 ```
