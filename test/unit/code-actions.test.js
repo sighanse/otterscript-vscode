@@ -571,7 +571,7 @@ describe("createDeclareModuleAction", () => {
    */
   const created = (source, modules = []) => {
     const offset = source.indexOf("|");
-    const text = source.replace("|", "");
+    const text = source.replaceAll("|", "");
     const document = makeDocument(text);
     if (text.includes("\r\n")) Object.assign(document, { eol: stub.EndOfLine.CRLF });
     const action = createDeclareModuleAction(document, document.positionAt(offset), () => modules);
@@ -619,7 +619,7 @@ describe("createDeclareModuleAction", () => {
   it("goes above the top-level statement the call is in, and its comment", () => {
     const start = "Log-Information a;\n\n";
     const rest = "# Why\nif $x == 1\n{\n    Foo;\n}\nelse\n{\n    call B|;\n}\n";
-    assert.equal(created(start + rest), `${start}module B\n{\n}\n\n${rest.replace("|", "")}`);
+    assert.equal(created(start + rest), `${start}module B\n{\n}\n\n${rest.replaceAll("|", "")}`);
     assert.equal(created("module A\n{\n    call B|;\n}\n"), "module B\n{\n}\n\nmodule A\n{\n    call B;\n}\n");
     assert.equal(created("set $a = @(1,\n    2);\nset $b\n    = 1; call B|;"), "set $a = @(1,\n    2);\nmodule B\n{\n}\n\nset $b\n    = 1; call B;".replace("2);\nmodule", "2);\n\nmodule"));
   });
