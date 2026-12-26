@@ -29,8 +29,11 @@ const MAX_OUTPUT = 8000;
 /**
  * `git commit`, also with options before `commit` (`git -C path commit`), but
  * not `git commit-graph` or a quoted "git commit" in a search.
+ *
+ * Each option matches in one way only: with two, the time doubles with every
+ * option of a command that isn't a commit.
  */
-const GIT_COMMIT = /(?<![\w."'-])git(?:\.exe)?(?:\s+(?:-[cC]\s+(?:"[^"]*"|'[^']*'|[^\s"']+)|--?[\w-]+(?:=\S+)?))*\s+commit(?![\w-])/;
+const GIT_COMMIT = /(?<![\w."'-])git(?:\.exe)?(?:\s+(?:-[cC]\s+(?:"[^"]*"|'[^']*'|[^\s"']+)|(?!-[cC]\s)-[\w-]+(?:=\S+)?))*\s+commit(?![\w-])/;
 
 /**
  * @param {string} command - A shell command

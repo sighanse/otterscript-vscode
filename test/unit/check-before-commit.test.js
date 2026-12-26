@@ -8,6 +8,7 @@ const path = require("node:path");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
+const { assertLinearTime } = require("./timing");
 const settings = require("../../.claude/settings.json");
 const { MAX_OUTPUT, makesCommit, reasonToBlock } = require("../../scripts/check-before-commit.js");
 
@@ -33,6 +34,14 @@ describe("makesCommit", () => {
     "npm run check",
     "legit commit",
   ]) it(`finds none in ${JSON.stringify(command)}`, () => assert.equal(makesCommit(command), false));
+
+  // Few enough that the exponential version ends too, after several seconds.
+  for (const [option, count] of /** @type {[string, number][]} */ ([[" --x", 29], [" -c", 44], [" -C --", 24]])) {
+    it(`takes linear time on many "${option}"`, () => {
+      assertLinearTime(() => assert.equal(makesCommit(`git${option.repeat(count)} status`), false));
+      assertLinearTime(() => makesCommit(`git${option.repeat(20000)} status`));
+    });
+  }
 });
 
 describe("reasonToBlock", () => {
