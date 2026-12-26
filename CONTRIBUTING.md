@@ -1,27 +1,24 @@
 # Contributing
 
-Thanks for your interest in contributing to OtterScript Language Extension for VS Code!
-
-Contributions are welcome and appreciated.
+Contributions are welcome.
 
 ## Guidelines
 
-- Keep changes focused and scoped to a single concern
-- Update documentation where relevant
-- Test changes in VS Code before submitting
-- Use the pull request template when submitting PRs
+- Keep a pull request to one subject, and fill in its template
+- Update the documentation your change affects
+- Try the change in VS Code (<kbd>F5</kbd>, see below)
 
 ## Development
 
-Requires Node.js 22.22.2 or newer on the 22 line, or 24.15 or newer: the
-JSDoc lint plugin needs it, and the packaging tool (`@vscode/vsce`) needs
-22. CI uses the version in `.nvmrc` (24).
+Requires Node.js 22.22.2 or newer in the 22 series, or 24.15 or newer. CI uses
+the version in `.nvmrc` (24).
 
 ```sh
 npm install       # dev dependencies
 npm run check     # ESLint + JSDoc type-check + grammar/language-data sync
                   # + generated-data checks + a CHANGELOG section for the
                   # version in package.json + bundle contents + unit tests
+npm run check:all # npm run check, the integration tests and the web tests
 npm test          # unit tests only (node:test)
 npm run test:cov  # unit tests with coverage of src/; fails below the line,
                   # branch and function limits in package.json (Sanity runs it)
@@ -45,6 +42,7 @@ npm run update:reference   # re-download Inedo's function/operation reference,
                            # regenerate src/inedo-reference-data.js and the
                            # grammar's name lists
 npm run update:grammar     # regenerate the grammar's name lists only
+npm run benchmark          # compare the speed with main's (see below)
 ```
 
 ### Project layout
@@ -56,9 +54,7 @@ the Web).
 - `src/extension.js`: activation, settings, and when the diagnostics run.
   It and everything in `src/` use only the `vscode` API, with no Node
   built-ins or npm packages, so the same code runs in VS Code for the Web;
-  `npm run check` fails otherwise. Its type check (`jsconfig.json`) and lint
-  only know the globals both runtimes have, so `process` or `Buffer` is an
-  error in the editor too
+  `npm run check` fails otherwise
 - `src/providers/`: one module per group of language features (completion,
   hover, signature help, inlay hints, navigation, workspace symbols, quick
   fixes)
@@ -84,17 +80,13 @@ Some files are generated; `npm run check` fails when one is out of date:
 - `src/inedo-reference-data.js`, by `scripts/update-inedo-reference.js` from
   the saved reference in `scripts/inedo-reference.json` (Inedo's Otter and
   BuildMaster function/operation reference). The script also holds the
-  namespace corrections. The file is compact (no derivable fields);
-  `src/inedo-reference.js` expands it into docs entries. An operation whose
-  name another namespace also uses (`DevEnv::Build`, `DotNet::Build`) has one
-  entry per namespace: the first in `operationDocs`, the others in
-  `operationVariants`; look operations up with `lookupOperation(name,
-  namespace)` and their arguments with `operationArguments`. Hand-written entries
-  in `src/language-data.js` win over generated ones, so better docs or
-  ProGet's meaning go there. Each entry keeps its page on docs.inedo.com,
-  which hover links to; after `npm run update:reference`, run
-  `node scripts/update-inedo-reference.js --check-links` to request every
-  linked page (not part of `npm run check`, as it needs Inedo's site).
+  namespace corrections, and `src/inedo-reference.js` expands the file into
+  docs entries. Hand-written entries in `src/language-data.js` win over
+  generated ones, so better docs or ProGet's meaning go there. Operations in
+  different namespaces can share a name (`DevEnv::Build`, `DotNet::Build`):
+  look them up with `lookupOperation(name, namespace)`. After
+  `npm run update:reference`, run
+  `node scripts/update-inedo-reference.js --check-links` to check the pages on docs.inedo.com that hover links to.
 - The function and operation name lists in
   `syntaxes/otterscript.tmLanguage.json`, by
   `scripts/check-language-sync.js --write` from the tables in
@@ -103,21 +95,19 @@ Some files are generated; `npm run check` fails when one is out of date:
 
 Optionally, install the [pre-commit](https://pre-commit.com) hooks once with
 `pre-commit install`. Each commit then gets the file, Markdown, workflow
-(actionlint, and zizmor's security audit) and ESLint checks, and each push
-runs `npm run check`. The hook tools install themselves on first use
-(actionlint is built with Go and zizmor installed with Python, which
-pre-commit downloads if they aren't installed), so the first commit is slow.
-The Pre-commit workflow runs the file checks on every pull request, for
-whoever hasn't installed the hooks.
-The hooks are pinned to commits. Dependabot opens a weekly pull request when
-they have new releases; `pre-commit autoupdate --freeze` updates them by hand.
-zizmor's version is also in `.github/workflows/actionlint.yml`, which
-Dependabot doesn't update: raise it in the same pull request, or
-`build.test.js` fails.
+(actionlint and zizmor) and ESLint checks, and each push runs `npm run check`.
+The first commit is slow, as the hooks' tools are installed then. CI runs the
+same checks on pull requests.
+
+Dependabot updates the hooks. zizmor's version is also in
+`.github/workflows/actionlint.yml`, which Dependabot doesn't update: raise it in
+the same pull request, or `build.test.js` fails.
 
 Press <kbd>F5</kbd> in VS Code to build the bundle and launch an Extension
-Development Host with this repo loaded as the test workspace. The same checks
-run in CI (`.github/workflows/sanity.yml`) on every pull request.
+Development Host with this repo loaded as the test workspace.
+
+The Sanity workflow (`.github/workflows/sanity.yml`) runs `npm run check`'s
+checks, the integration tests and the web tests on every pull request.
 
 ### Tests
 
@@ -135,9 +125,9 @@ Every change in behavior comes with tests:
   must hold for any text: no crash, ranges inside the document, no
   completion suggested twice, Fix All adding no errors, time linear in the
   length, and no JSON problem reported in valid JSON a template writes. A
-  failure prints the smallest
-  input it found. The seed is fixed; `FC_SEED=<n> FC_RUNS=<n> node --test
-  test/unit/properties.test.js` tries others.
+  failure prints the smallest input it found. The seed is
+  fixed. To try others:
+  `FC_SEED=<n> FC_RUNS=<n> node --test test/unit/properties.test.js`
 - For a bug fix, write the test first and see it fail for the reason
   reported, then fix the code.
 - Sanity fails when the unit tests cover less of `src/` than the limits in
@@ -146,8 +136,8 @@ Every change in behavior comes with tests:
 ### Everything at once
 
 `npm run check:all` runs `npm run check`, the integration tests on both VS Code
-versions and the web tests at the same time, in well under a minute once
-everything is downloaded, and prints the output of what fails. It needs what
+versions and the web tests at the same time, and prints the output of what
+fails. It takes under a minute once everything is downloaded. It needs what
 the two sections below describe, and `xvfb` on Linux without a display.
 
 ### Integration tests
@@ -187,11 +177,7 @@ Debug view.
 timed on your machine (`npm run benchmark -- <commit>` for another commit), and
 prints a table; it takes about a minute. The **Benchmark** workflow does the
 same on a pull request that changes `src/`. A case at least 1.3 times slower
-gets a warning, not a failure: a new check costs time, but it should be a cost
-you know about.
-
-The unit tests' time limits are for something else: they catch a check that
-takes time growing with the square of its input.
+gets a warning, not a failure.
 
 ## Commit messages
 
@@ -222,7 +208,7 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
 
 1. Bump `version` in `package.json` (`npm version <patch|minor|major> --no-git-tag-version`)
    and turn `[Unreleased]` in `CHANGELOG.md` into the version and date
-   (`## [0.7.0] - 2026-10-05`). That section becomes the GitHub release's
+   (`## [<version>] - YYYY-MM-DD`). That section becomes the GitHub release's
    notes; `npm run check` fails until the version has one.
 2. Merge to `main` through a pull request.
 3. Run the **Publish Extension** workflow on `main`, first with **Dry run**
@@ -236,14 +222,16 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
    second job publishes that package to the Visual Studio Marketplace and
    Open VSX, then tags the commit `v<version>` and creates a GitHub release
    with the package attached and the version's CHANGELOG section as its notes.
-   A run that failed half-way can be run again: versions already published
-   are skipped.
+   A run that failed half-way can be run again: a store that already has the
+   version is skipped. Once the GitHub release exists, the workflow refuses the
+   version, as `version` in `package.json` wasn't raised.
 
-   For now the Marketplace is published to by hand: while the `release`
-   environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` variables aren't set,
-   the workflow skips the Marketplace with a warning, so upload the package
-   from the GitHub release to the Marketplace yourself. The run is green all
-   the same; the summary on its page says which stores got the release.
+   While the `release` environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`
+   variables aren't set, the workflow skips the Marketplace with a warning, but
+   still succeeds. Then upload the package from the GitHub release to the
+   Marketplace yourself. The summary on the run's page says which stores got
+   the release.
+
    To let the workflow publish there, sign it in with Microsoft Entra ID
    (no stored secret; the Marketplace's personal access tokens stopped
    working on 2026-12-01):
