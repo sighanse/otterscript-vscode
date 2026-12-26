@@ -8,13 +8,7 @@ Language support for OtterScript, the scripting language of Inedo's Otter, Build
 
 ![Writing OtterScript: snippets, completion, hover, signature help, and diagnostics fixed with quick fixes](images/demo.gif)
 
-Not affiliated with or endorsed by [Inedo](https://inedo.com/).
-
-[Otter](https://inedo.com/otter), [BuildMaster](https://inedo.com/buildmaster) and [ProGet](https://inedo.com/proget) are trademarks of [Inedo](https://inedo.com/).
-
-## Background
-
-This extension started as a learning project while implementing a [custom webhook notification](https://docs.inedo.com/docs/proget/administration/proget-notifications-webhooks/proget-notifications-custom-webhook) in ProGet.
+Not affiliated with or endorsed by [Inedo](https://inedo.com/). [Otter](https://inedo.com/otter), [BuildMaster](https://inedo.com/buildmaster) and [ProGet](https://inedo.com/proget) are Inedo's trademarks.
 
 ## Features
 
@@ -25,13 +19,13 @@ This extension started as a learning project while implementing a [custom webhoo
 - **Argument names**: completion and hover inside an operation call (`Copy-Files(To: ...)`), and inlay hints before a function's arguments (`$Substring($x, Offset: 2)`)
 - **`with` blocks and `await`**: completion and hover for the directives (`retry`, `timeout`, `async`, ...), `executionPolicy`'s values and the file's `async` tokens
 - **Snippets** for common patterns, such as `module`, `call`, `async` / `await`, `lock` and `foreachserver`. `teamscard` inserts a complete Teams webhook body with an Adaptive Card
-- **Format Document** (`Shift+Alt+F`) and **Format Selection** correct a script's indentation. Lines inside a string and arguments you aligned by hand stay as they are. Text templates (`<% %>`) and scripts whose brackets don't match aren't formatted. To format on save, turn on VS Code's `editor.formatOnSave`
+- **Format Document** and **Format Selection** correct a script's indentation. Lines inside a string and arguments you aligned by hand stay as they are. Text templates (`<% %>`) and scripts whose brackets don't match aren't formatted. To format on save, turn on VS Code's `editor.formatOnSave`
 - **Folding** of blocks and of `#region` / `#endregion`
 
 ### Checks and fixes
 
 - **Diagnostics** for common mistakes, in scripts and text templates (see [the list](#turning-individual-diagnostics-off)). In a template, they cover the code in `<% %>` tags, `$` expressions in the text, and the syntax of JSON output
-- **Adaptive Card checks** in a template with a literal `"type": "AdaptiveCard"` object: unknown types, values a property doesn't allow, features newer than the card's `"version"`, and Teams webhook mistakes. Completion inside the card offers types, values and toggle targets. The checks use the Adaptive Card 1.6 schema plus Teams-only elements, but don't validate everything in it
+- **Adaptive Card checks** in a template with a literal `"type": "AdaptiveCard"` object: unknown types, values a property doesn't allow, features newer than the card's `"version"`, and Teams webhook mistakes. Completion inside the card offers types, values and toggle targets. The checks know the Adaptive Card 1.6 schema and Teams-only elements, but don't cover every rule
 - **Quick fixes**, and **Fix All Issues** (`Ctrl+Shift+Alt+F`, `Cmd+Shift+Alt+F` on macOS). Fix All leaves out fixes that guess a name or would cause a new problem. To apply it on save, add `"editor.codeActionsOnSave": { "source.fixAll": "explicit" }` to your settings
 - **Create module**: a quick fix on a `call` of a module that no file in the workspace declares. It adds the module above the call, with the call's arguments as parameters. It isn't offered in text templates
 
@@ -42,11 +36,11 @@ This extension started as a learning project while implementing a [custom webhoo
 
 ## Status
 
-In active development, and tested mainly with **ProGet**. OtterScript is shared with Otter and BuildMaster, but what only those products have is less tested. See the [CHANGELOG](https://github.com/sighanse/otterscript-vscode/blob/main/CHANGELOG.md) for release notes.
+In active development. It started as a learning project for a [custom webhook notification](https://docs.inedo.com/docs/proget/administration/proget-notifications-webhooks/proget-notifications-custom-webhook) in ProGet, and is tested mainly with ProGet; features that only Otter and BuildMaster have are less tested. See the [CHANGELOG](https://github.com/sighanse/otterscript-vscode/blob/main/CHANGELOG.md) for release notes.
 
 ## Limitations
 
-- It doesn't run OtterScript. The checks read the text only, so a script without problems can still fail. When in doubt, they stay silent
+- It doesn't run OtterScript. The checks only read the text, so a script without reported problems can still fail
 - It doesn't connect to Otter, ProGet, BuildMaster or other Inedo services
 - The formatter doesn't change spacing within a line, wrap lines or move braces
 
@@ -146,9 +140,9 @@ another `.otter` or `.oscript` file in the workspace. Calls that name a raft
 
 `unused-variable` leaves out global variables, module parameters, `foreach`
 loop variables and the product's own variables. It checks nothing in a file
-that reads variables by name (`$GetVariableValue`, `$Eval`, ...), runs other
-code that can read them (`Apply-Template`, `PSCall`, `OSExec`, ...), or calls a
-module declared in another file, as that code may read them.
+where other code may read the variables: one that reads variables by name
+(`$GetVariableValue`, `$Eval`, ...), runs other code (`Apply-Template`,
+`PSCall`, `OSExec`, ...) or calls a module declared in another file.
 
 `template-json-syntax` checks what a template writes outside its `<% %>`
 tags when that starts with `{` or `[`. An OtterScript expression such as
