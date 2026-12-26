@@ -1,0 +1,82 @@
+name: Fuzz
+
+# The property tests (test/unit/properties.test.js) with a new seed every
+# week. Everywhere else they use a fixed one, so a pull request never fails on
+# an input that has nothing to do with it -- but they never try a new input
+# either. A failure opens an issue with the seed that repeats it.
+on:
+  schedule:
+    - cron: "17 5 * * 3" # Wednesdays 05:17 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      seed: ${{ steps.test.outputs.seed }}
+      outcome: ${{ steps.test.outcome }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The seed comes from the run's ID: new for every run, the same when a
+      # failed run is run again. fast-check takes 32-bit seeds.
+      - name: Property tests with a new seed
+        id: test
+        run: |
+          export FC_SEED=$((GITHUB_RUN_ID % 2147483647))
+          echo "seed=$FC_SEED" >> "$GITHUB_OUTPUT"
+          echo "Seed $FC_SEED" | tee -a "$GITHUB_STEP_SUMMARY"
+          node --test test/unit/properties.test.js
+
+  # Apart from the tests: only this job can write issues, and it runs no code
+  # from npm. Only for failed tests, not when, say, the installation failed.
+  report:
+    needs: fuzz
+    if: ${{ !cancelled() && needs.fuzz.outputs.outcome == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+
+    steps:
+      - name: Open an issue, or comment on the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEED: ${{ needs.fuzz.outputs.seed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Property tests fail with a new seed"
+          body="The weekly property tests found an input that breaks something. [The run's log]($RUN_URL) shows the smallest one.
+
+          To repeat it on commit $GITHUB_SHA:
+
+          \`\`\`sh
+          FC_SEED=$SEED node --test test/unit/properties.test.js
+          \`\`\`"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "[.[] | select(.title == \"$title\") | .number][0] // empty")
+          if [ -n "$open" ]; then
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="$body"
+          else
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" -f "labels[]=bug"
+          fi

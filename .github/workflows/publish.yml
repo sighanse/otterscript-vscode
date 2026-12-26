@@ -1,6 +1,12 @@
 name: Publish Extension
 
 on:
+  # A merge that changes `version` in package.json starts a release, which
+  # waits for approval in the release environment. The check job stops every
+  # other change of package.json, such as a dependency update.
+  push:
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
     inputs:
       # Everything but the attestation, the stores, the tag and the release.
@@ -13,18 +19,69 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
+  # Whether there is anything to release. A few seconds, without npm.
+  check:
+    # Only ever publish from main -- a manual run on any other branch is
+    # skipped, unless it's a dry run.
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Both stores skip a version they already have without an error, so a
+      # forgotten version bump would look like a release. The tag is made last,
+      # with the GitHub release: a run that failed before it can be run again.
+      # A tag or release made by hand stops the run here, before a store gets
+      # the version.
+      - name: Check that the version is new
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          version=$(jq -er .version package.json)
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            previous=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$BEFORE" | jq -er .version)
+            if [ "$previous" = "$version" ]; then
+              echo "The version is still $version: nothing to release" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # A dry run only warns: it's of use for a released version too.
+          level=error
+          if [ "$DRY_RUN" = "true" ]; then level=warning; fi
+          problem=""
+          for path in "git/ref/tags/v$version" "releases/tags/v$version"; do
+            if error=$(gh api --silent "repos/$GITHUB_REPOSITORY/$path" 2>&1); then
+              problem="v$version already has a tag or a release. Raise the version in package.json (CONTRIBUTING.md, Releasing)"
+              break
+            elif [[ "$error" != *"HTTP 404"* ]]; then
+              problem="Can't tell whether v$version is already released: $error"
+              break
+            fi
+          done
+          if [ -n "$problem" ]; then
+            echo "::$level::$problem"
+            if [ "$level" = "error" ]; then exit 1; fi
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
   # Everything that runs the dev dependencies' code (ESLint, esbuild, the
   # tests) is in this job, which can only read the repository: a compromised
   # one can't ask for the OIDC token that the stores accept for publishing.
   build:
-    # Only ever publish from main -- a manual run on any other branch is
-    # skipped, unless it's a dry run.
-    if: github.ref == 'refs/heads/main' || inputs.dry_run
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -42,23 +99,6 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: 'npm'
-
-      # Both stores skip a version they already have without an error, so a
-      # forgotten version bump would look like a release. The GitHub release is
-      # made last: a run that failed before it can still be run again.
-      - name: Refuse a version that is already released
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(node -p "require('./package.json').version")
-          if error=$(gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/v$version" 2>&1); then
-            echo "::error::v$version is already released. Raise the version in package.json (CONTRIBUTING.md, Releasing)"
-            exit 1
-          elif [[ "$error" != *"HTTP 404"* ]]; then
-            echo "::error::Can't tell whether v$version is already released: $error"
-            exit 1
-          fi
 
       # Without the packages' install scripts, which nothing here needs
       # (esbuild, @vscode/vsce-sign and keytar have them; checking and
@@ -95,6 +135,9 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           node scripts/release-notes.js "$VERSION" > release-notes.md
+          if ! grep -qF "## [$VERSION] - $(date -u +%F)" CHANGELOG.md; then
+            echo "::warning file=CHANGELOG.md::The date of $VERSION in CHANGELOG.md isn't today's"
+          fi
 
       - name: Hand the package over to the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -104,6 +147,8 @@ jobs:
             ${{ steps.package.outputs.vsix }}
             release-notes.md
           if-no-files-found: error
+          # Long enough to upload it to the Marketplace by hand.
+          retention-days: 14
 
   publish:
     needs: build
@@ -114,6 +159,11 @@ jobs:
     # Both stores trust this environment's OIDC token, so only this job can
     # publish; give the environment a required reviewer to approve each run.
     environment: release
+    # One at a time. Not for the whole workflow: a run that waits for approval
+    # would hold up the check of every later merge.
+    concurrency:
+      group: ${{ github.workflow }}
+      cancel-in-progress: false
     permissions:
       contents: write # the version tag and GitHub release
       id-token: write # Open VSX trusted publishing; Marketplace sign-in (Entra ID); signing the attestation
@@ -160,6 +210,36 @@ jobs:
         with:
           subject-path: ${{ env.VSIX }}
 
+      # A draft with the package attached, before the stores: what can go wrong
+      # with GitHub then does so before a version is out, and an immutable
+      # release takes no files once it's published. Replaces the draft of an
+      # earlier run that failed; one a person made is left alone.
+      - name: Draft the GitHub release
+        id: draft
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          drafts() {
+            gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$VERSION\" and .author.login == \"github-actions[bot]\") | .id"
+          }
+          old=$(drafts)
+          for id in $old; do gh api --silent -X DELETE "repos/$GH_REPO/releases/$id"; done
+          gh release create "v$VERSION" "$VSIX" --draft --target "$GITHUB_SHA" --title "v$VERSION" --notes-file release-notes.md
+          # The list can lag behind for a moment.
+          for _ in 1 2 3 4 5; do
+            id=$(drafts)
+            if [ -n "$id" ]; then break; fi
+            sleep 3
+          done
+          files=$(gh api "repos/$GH_REPO/releases/$id" --jq '.assets[] | select(.state == "uploaded") | .name')
+          if [ "$files" != "$VSIX" ]; then
+            echo "::error::The draft release should have $VSIX attached, but has: ${files:-nothing}"
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
       # The Marketplace takes Microsoft Entra ID instead of a personal access
       # token (global tokens stopped working on 2026-12-01): azure/login signs in
       # the Azure CLI with this job's OIDC token, and `vsce --azure-credential`
@@ -203,21 +283,15 @@ jobs:
         run: |
           npx --no-install ovsx publish "$VSIX" --skip-duplicate --trusted-publishing
 
-      # Tags the published commit v<version> and attaches the package, with
-      # the version's CHANGELOG section as the notes. Skipped when the
-      # release exists.
-      - name: Create GitHub release
+      # Publishing the draft also tags the commit v<version>.
+      - name: Publish the GitHub release
         id: release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
         run: |
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            echo "Release v$VERSION already exists"
-          else
-            gh release create "v$VERSION" "$VSIX" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file release-notes.md
-          fi
+          gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false -f make_latest=true
 
       # On the run's page, where each store stands: a skipped Marketplace step
       # leaves the run green, and its warning is easy to miss.
@@ -230,7 +304,14 @@ jobs:
           OPEN_VSX: ${{ steps.openvsx.outcome }}
           RELEASE: ${{ steps.release.outcome }}
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.build.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # The package is on the GitHub release, or else only on this run.
+          if [ "$RELEASE" = "success" ]; then
+            package="[GitHub release]($RELEASE_URL)"
+          else
+            package="[run's \`release\` artifact]($RUN_URL#artifacts)"
+          fi
           # $1: the name, $2: the step's outcome, $3: what to do if it didn't publish.
           line() {
             if [ "$2" = "success" ]; then
@@ -251,8 +332,63 @@ jobs:
             else
               echo "## Release $VERSION"
               echo ""
-              line "Marketplace" "$MARKETPLACE" "Upload the .vsix from the [GitHub release]($RELEASE_URL) at <https://marketplace.visualstudio.com/manage>."
-              line "Open VSX" "$OPEN_VSX" "Run the workflow again."
-              line "GitHub release" "$RELEASE" "Run the workflow again."
+              if [ "$MARKETPLACE" = "skipped" ] && [ "$OPEN_VSX" = "success" ]; then
+                echo "- ⚠️ **Marketplace: upload by hand.** Take the .vsix from the $package to <https://marketplace.visualstudio.com/manage>."
+              else
+                line "Marketplace" "$MARKETPLACE" "See the step's log, then run the workflow again."
+              fi
+              line "Open VSX" "$OPEN_VSX" "See the log for the step that failed, then run the workflow again."
+              line "GitHub release" "$RELEASE" "See the log for the step that failed, then run the workflow again. Don't make the release by hand: it can't get the .vsix afterwards."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # What users get: the file on the published release, downloaded again. Too
+  # late to stop the release, but it can't be a release without its package,
+  # or with another file than the one built here, without anyone noticing.
+  verify:
+    needs: [ build, publish ]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      VSIX: ${{ needs.build.outputs.vsix }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Download the released package
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+
+      # Built by this workflow, from this commit.
+      - name: Verify its attestation
+        run: |
+          gh attestation verify "$VSIX" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish.yml" --source-digest "$GITHUB_SHA"
+
+      # Needs no npm packages.
+      - name: Check its contents
+        run: node scripts/check-vsix.js "$VSIX"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [ "$RESULT" = "success" ]; then
+            echo "✅ The package on the GitHub release is the one built here" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ **The package on the GitHub release is missing or wrong.** See the log. A published release can't be changed: fix the cause and release a new version." >> "$GITHUB_STEP_SUMMARY"
+          fi

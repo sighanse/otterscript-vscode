@@ -6,14 +6,15 @@ Only the latest published version gets security fixes.
 
 ## Verifying a Release
 
-From version 0.7.0, each release package (`.vsix`) has a signed build
-provenance attestation: a record, signed through GitHub, that the file was
-built by this repository's publish workflow from the tagged commit. Download
-the package from the GitHub release and check it with the
-[GitHub CLI](https://cli.github.com):
+From version 0.7.0, each release package (`.vsix`) has a signed attestation
+that this repository's publish workflow built it. Download the package from the
+[GitHub release](https://github.com/sighanse/otterscript-vscode/releases), or
+for 0.8.0 and 0.9.0, whose releases have no package, from
+[Open VSX](https://open-vsx.org/extension/sighanse/otterscript-vscode). Then
+check it with the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify otterscript-vscode-<version>.vsix --repo sighanse/otterscript-vscode
+gh attestation verify <file>.vsix --repo sighanse/otterscript-vscode
 ```
 
 ## Reporting a Vulnerability
@@ -31,14 +32,13 @@ Include:
 
 ## Scope
 
-The extension runs in VS Code's extension host. It doesn't run your scripts,
-send data anywhere or make network requests of its own.
+The extension only reads and edits text. It doesn't run your scripts, send data
+anywhere or make network requests of its own. Report it if, for example,
+opening, hovering or checking a file:
 
-Examples of what to report:
-
-- Unintended execution of code
-- Data exposure or leakage
-- Privilege escalation within the VS Code environment
+- Runs code or a command
+- Loads something from the network or sends data
+- Reads or changes files outside the workspace
 
 Report other bugs and ideas as normal
 [issues](https://github.com/sighanse/otterscript-vscode/issues).

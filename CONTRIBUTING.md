@@ -125,8 +125,9 @@ Every change in behavior comes with tests:
   must hold for any text: no crash, ranges inside the document, no
   completion suggested twice, Fix All adding no errors, time linear in the
   length, and no JSON problem reported in valid JSON a template writes. A
-  failure prints the smallest input it found. The seed is
-  fixed. To try others:
+  failure prints the smallest input it found. The seed is fixed, except in the
+  weekly **Fuzz** workflow, which opens an issue when a new seed finds a
+  failure. To try others:
   `FC_SEED=<n> FC_RUNS=<n> node --test test/unit/properties.test.js`
 - For a bug fix, write the test first and see it fail for the reason
   reported, then fix the code.
@@ -206,25 +207,37 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
 
 ## Releasing
 
-1. Bump `version` in `package.json` (`npm version <patch|minor|major> --no-git-tag-version`)
-   and turn `[Unreleased]` in `CHANGELOG.md` into the version and date
-   (`## [<version>] - YYYY-MM-DD`). That section becomes the GitHub release's
-   notes; `npm run check` fails until the version has one.
-2. Merge to `main` through a pull request.
-3. Run the **Publish Extension** workflow on `main`, first with **Dry run**
-   ticked if the workflow or the stores' setup changed: that does everything
-   except attesting, publishing, tagging and releasing, and with Entra ID set
-   up (below) also checks that the sign-in may publish. A dry run on another
-   branch only builds and checks the package.
+1. Run `npm run release:prepare <version>`. It sets the version in
+   `package.json` and the lockfile, and turns `[Unreleased]` in `CHANGELOG.md`
+   into the version and today's date. That section becomes the GitHub
+   release's notes; `npm run check` fails until the version has one. If the
+   release slips, run it again with the same version to change the date.
+2. Merge to `main` through a pull request. The changed version starts the
+   **Publish Extension** workflow; other merges, dependency updates included,
+   release nothing.
+3. Approve the run in the `release` environment. **Don't create the tag or the
+   GitHub release yourself**: a published release takes no more files, so it
+   would never get the package, and the version is then refused.
 
    The workflow checks and packages the extension once and checks the package
-   (`npm run check:vsix`). After approval in the `release` environment, a
-   second job publishes that package to the Visual Studio Marketplace and
-   Open VSX, then tags the commit `v<version>` and creates a GitHub release
-   with the package attached and the version's CHANGELOG section as its notes.
+   (`npm run check:vsix`). After the approval, a second job makes a draft of
+   the GitHub release with the package attached and the version's CHANGELOG
+   section as its notes, publishes the package to the Visual Studio Marketplace
+   and Open VSX, and then publishes the draft, which tags the commit
+   `v<version>`.
+
    A run that failed half-way can be run again: a store that already has the
-   version is skipped. Once the GitHub release exists, the workflow refuses the
-   version, as `version` in `package.json` wasn't raised.
+   version is skipped, and the draft is made anew. To start one by hand, run
+   the workflow on `main`.
+
+   The `release` environment needs a required reviewer: without one, merging a
+   new version publishes it at once.
+
+   If the workflow or the stores' setup changed, first run it by hand with
+   **Dry run** ticked: that does everything except attesting, publishing,
+   tagging and releasing, and with Entra ID set up (below) also checks that the
+   sign-in may publish. A dry run on another branch only builds and checks the
+   package.
 
    While the `release` environment's `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`
    variables aren't set, the workflow skips the Marketplace with a warning, but
@@ -244,9 +257,9 @@ and a `CLAUDE_CODE_OAUTH_TOKEN` repository secret (`claude setup-token`).
       `AZURE_TENANT_ID` variables (not secrets) of the `release` environment.
    4. Optionally, check the sign-in locally after `az login` as that app:
       `npx vsce verify-pat --azure-credential sighanse`.
-4. Check the release package's build provenance (see
-   [SECURITY.md](SECURITY.md)):
-   `gh attestation verify otterscript-vscode-<version>.vsix --repo sighanse/otterscript-vscode`.
+4. Check that the run's last job, `verify`, passed: it downloads the package
+   from the GitHub release and checks its contents and its build provenance
+   (see [SECURITY.md](SECURITY.md)).
 
 ## Questions
 

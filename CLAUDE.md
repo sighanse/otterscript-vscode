@@ -42,15 +42,18 @@ for the Web (vscode.dev, github.dev).
   the person whose git it is; on GitHub, your bot account is the author.
 - **Run `npm run check` before every commit**, and fix what it reports. It runs
   ESLint, the type check, the generated-data checks and the unit tests. The
-  pre-commit hooks don't run in the `@claude` workflow, so only CI would
-  catch it.
+  pre-commit hooks don't run in the `@claude` workflow. A Claude Code hook
+  (`.claude/settings.json`) runs it before a `git commit` and blocks the commit
+  if it fails. It sees the files as they are before the command, so edit and
+  commit in separate commands.
   Locally, `npm run check:all` also runs the integration and web tests: use it
   before pushing a change to what the extension does.
 - **Never edit generated files by hand**: `src/inedo-reference-data.js`,
   `src/adaptivecard-data.js` and the name lists in
   `syntaxes/otterscript.tmLanguage.json`. Change their source and regenerate
   (see CONTRIBUTING.md).
-- **Don't bump the version, tag or publish** unless asked.
+- **Don't bump the version, tag or publish** unless asked. Merging a version
+  bump to `main` starts a release (`publish.yml`).
 - **zizmor's version is pinned twice**: `.github/workflows/actionlint.yml` and
   `.pre-commit-config.yaml`. Raise both together; `build.test.js` checks they
   agree.
